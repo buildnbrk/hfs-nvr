@@ -1,0 +1,1238 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PTZ · HFS NVR</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body data-page="ptz">
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="bt">
+        <strong id="brandTitle">HFS NVR</strong>
+        <small>IP camera network recorder</small>
+      </span>
+    </div>
+    <nav class="tabs">
+      <a href="index.html" data-page="live">Live</a>
+      <a href="recordings.html" data-page="recordings">Recordings</a>
+      <a href="ptz.html" data-page="ptz">PTZ</a>
+      <a href="admin.html" data-page="admin">Setup</a>
+    </nav>
+    <div class="topmeta">
+      <span class="pill" id="ptzPill"><span class="dot st-idle"></span><span id="ptzPillTxt">loading…</span></span>
+      <button class="help-btn" id="helpBtn" type="button"
+              title="Help for this page" aria-label="Help for this page">?</button>
+      <span id="clock"></span>
+    </div>
+  </header>
+
+  <main>
+    <div id="banner"></div>
+    <!-- mobile camera picker: shown only on narrow screens (see .cam-select) -->
+    <select id="camSelect" class="cam-select" aria-label="Choose a camera"></select>
+    <div class="split">
+      <aside class="cams" id="camList"></aside>
+      <section class="list" id="content"></section>
+    </div>
+  </main>
+
+  <!-- Help: the one place that explains everything on this page. It is a page-level
+       overlay rather than part of <main> so the 5s status repaint cannot rebuild it
+       out from under someone reading it, and so it opens the same way for a camera
+       whose PTZ controls are disabled. -->
+  <div class="overlay" id="helpOverlay" role="dialog" aria-modal="true"
+       aria-labelledby="helpTitle" aria-hidden="true">
+    <div class="modal help">
+      <div class="modal-head">
+        <span class="m-title" id="helpTitle">PTZ help</span>
+        <button class="x" id="helpX" aria-label="Close help">×</button>
+      </div>
+      <div class="help-body">
+
+        <section class="help-sec">
+          <h4>The picture and its badge</h4>
+          <p>The preview above the pad is the same JPEG slide show the Live tab uses. The corner badge names the stage: STARTING, LIVE, WAITING FOR FRAME, SIGNAL
+            LOST — retrying. No picture does not mean no PTZ: the camera can still be moved, you are
+            just moving blind.</p>
+        </section>
+
+        <section class="help-sec">
+          <h4>Moving: the pad, zoom and speed</h4>
+          <ul>
+            <li>Hold a direction to move, release to stop.</li>
+            <li>If the release never arrives — a closed tab, a phone that lost Wi-Fi — the plugin
+              stops the camera by itself a few seconds later, so it cannot be left panning. A very
+              long hold stops too.</li>
+            <li>Two directions at once are sent as they come, and the last one wins.</li>
+            <li>Zoom + / − work like the arrows: hold to zoom, release to stop.</li>
+            <li>Speed multiplies every direction — pan, tilt and zoom — from 10% to 100%, default
+              60%. It is not a camera setting and is not saved anywhere; it only scales what this
+              page sends.</li>
+            <li>Pan and tilt are the camera's own point of view: right means the camera's right, not
+              yours.</li>
+            <li>The arrow keys do the same as the pad and are the faster way to nudge; the last key
+              pressed wins.</li>
+          </ul>
+        </section>
+
+        <section class="help-sec">
+          <h4>Home ⌂ — one button, two actions</h4>
+          <ul>
+            <li>Tap ⌂ to send the camera to its home position.</li>
+            <li>Hold ⌂ (it fills while arming, about 0.7 s) and let go to be asked whether to make
+              where the camera is now the new home.</li>
+            <li>The hold sends nothing. Only the confirmation writes, and it waits 15 seconds for an
+              answer. Cancel holds the focus, so a stray Enter cannot overwrite anything.</li>
+            <li>Setting home replaces the position the camera held before, and ONVIF cannot read the
+              old value back: there is no undo, and this page cannot show you the current home.</li>
+          </ul>
+        </section>
+
+        <section class="help-sec">
+          <h4>Presets: go, overwrite, add, delete, reorder</h4>
+          <ul>
+            <li>Tap a preset to send the camera to it; hold one to be asked whether to overwrite it
+              with where the camera is now. As with ⌂, the hold only arms and the confirmation
+              writes.</li>
+            <li><b>Save</b> stores the current pan, tilt and zoom as a new preset: a name field
+              appears (32 characters, pre-filled with the next free number) and the camera picks the
+              slot. Enter saves, <kbd>Esc</kbd> backs out.</li>
+            <li><b>Delete</b> puts the presets into delete mode: they turn red, and a single tap on
+              one removes that preset straight away. <b>Delete</b> (it now reads <b>Cancel</b>) or
+              <kbd>Esc</kbd> leaves the mode without removing anything.</li>
+            <li><b>Reorder</b> turns the buttons green so you can drag one to a new place. Each
+              button keeps the camera preset it names — only the on-screen order changes, and it
+              is remembered for this camera in this browser. <b>Reorder</b> (it now reads
+              <b>Done</b>) or <kbd>Esc</kbd> finishes.</li>
+            <li>An overwritten or deleted preset cannot be read back over ONVIF — the position it
+              held is gone — so overwriting asks first, and a preset is only ever removed by a
+              deliberate tap on a red button.</li>
+            <li>When a preset is overwritten, its existing name is re-sent with it.</li>
+            <li>If the presets cannot be read at all — no ONVIF service, refused login, no PTZ — the
+              group says so instead of offering buttons that could not work. Save and Delete stay
+              available, because they are the way in. The reason is in the HFS console.</li>
+            <li>Adding, overwriting, deleting and arranging presets, and setting home, need the
+              admin's <b>Clips & PTZ</b> permission. Without it a preset button only goes to the
+              preset, and Save, Reorder and Delete are not shown at all.</li>
+          </ul>
+        </section>
+
+        <section class="help-sec">
+          <h4>Keyboard</h4>
+          <ul>
+            <li><b>← → ↑ ↓</b> pan and tilt while held; <b>Home</b> or <b>Space</b> goes to the
+              home position.</li>
+            <li>On a focused control, Enter/Space is the tap and Shift+Enter is the hold, so ⌂ and
+              the preset buttons can write from the keyboard too.</li>
+            <li><kbd>Esc</kbd> closes a confirmation, the name field, delete or reorder mode, or
+              this page, from anywhere.</li>
+            <li>Keys pressed while a text field, button, link or the speed slider has the focus
+              belong to that control, not to the camera.</li>
+          </ul>
+        </section>
+
+        <section class="help-sec">
+          <h4>When a command fails</h4>
+          <ul>
+            <li>A failed command — no PTZ service, refused ONVIF login, timeout — appears as a
+              notification in the bottom-right corner. Repeats from a held button are collapsed into
+              one.</li>
+            <li>The camera's own error text is logged to the HFS console on a line marked
+              <code>ptz</code>: that is the text to look for when a move is refused.</li>
+          </ul>
+        </section>
+
+        <section class="help-sec">
+          <h4>What this page is allowed to do</h4>
+          <ul>
+            <li>PTZ is per camera and off by default, and the endpoint behind it accepts only the
+              camera ids the admin ticked.</li>
+            <li>Requests are gated by this page's own audience, and cross-origin calls are refused,
+              so another site open in the same browser cannot move your cameras.</li>
+            <li>Saving, overwriting or deleting a preset and setting a new home are one shared
+              permission, set by the plugin's <b>Clips & PTZ — who can delete clips and edit
+              presets</b> control. Without it an account can still move the camera, go home and go
+              to a preset, but Save and Delete are hidden, a preset hold no longer offers to
+              overwrite, and the server refuses the write.</li>
+            <li>Home and overwrites ask before they write, because ONVIF cannot read a stored
+              position back — that confirmation is the only safeguard there is. Deleting is guarded
+              instead by the deliberate red delete mode.</li>
+            <li>Camera setup, probing and stream testing live on the <b>Setup</b> page, which is the
+              HFS administrator's, and that is where the plugin's settings are edited and saved.</li>
+          </ul>
+        </section>
+      </div>
+      <div class="modal-foot">
+        <button class="btn primary" id="helpDone">Close</button>
+        <span class="help-foot-note">Esc, or a click outside the panel, closes this too.</span>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/common.js"></script>
+  <script>
+  "use strict";
+
+  // Same camera source as the Recordings page: state/cameras.json (written by
+  // the recorder) decides the list and its order. state/access.json adds the
+  // two things the recorder does not know - which cameras the admin ticked PTZ
+  // for, and whether THIS caller may write to the camera (delete/overwrite a
+  // preset, set home) - so the page can enable its controls only where they will
+  // work. Hiding a control is a convenience; the plugin enforces the same rule.
+  let cams = [];
+  let ptzCams = [];       // cameras the admin enabled PTZ for
+  let canPresets = false; // may this account edit presets / set home (access.json)
+  let selected = null;
+  let lastSig = "";
+  // ok separates "the camera listed its presets (possibly none)" from "the ask
+  // failed", which is what decides whether the group is shown at all.
+  let presets = { cam: "", list: [], ok: false };
+  // The Help overlay (this page's settings and gestures explained) is shared; see
+  // setupHelpOverlay() in common.js.
+
+  const $camList = $("#camList");
+  const $content = $("#content");
+  const banner = $("#banner");
+
+  // ONVIF pan/tilt: y is positive UP, x positive RIGHT (from the camera's own
+  // point of view), zoom positive toward tele.
+  const DIRS = {
+    up:    { x:  0, y:  1, z: 0 },
+    down:  { x:  0, y: -1, z: 0 },
+    left:  { x: -1, y:  0, z: 0 },
+    right: { x:  1, y:  0, z: 0 },
+    zin:   { x:  0, y:  0, z:  1 },
+    zout:  { x:  0, y:  0, z: -1 },
+  };
+  const KEY_DIR = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
+
+  let speed = 0.6;                 // multiplier applied to every direction
+  let holding = false;             // a direction button (or key) is down
+  let holdDir = null;
+  let holdResend = null;
+  let holdGuard = null;
+  let lastErrMsg = "", lastErrAt = 0;
+
+  // ⌂ and every preset button are two controls in one: a tap does the obvious thing
+  // (go home, go to that preset), while a hold offers a WRITE (set home here,
+  // overwrite this preset). A hold never sends anything by itself - it only reveals
+  // the shared confirmation row - because both writes replace what the camera had,
+  // and ONVIF cannot read the old value back.
+  const HOLD_MS = 700;             // how long a button must be held to arm a write
+  const CONFIRM_MS = 15000;        // how long a confirmation waits for an answer
+  let holdTimer = null;            // counting out the arming hold
+  let holdArmed = false;           // the hold filled: the release offers the write
+  let holdBusy = false;            // a hold is arming: do not repaint under it
+  let confirmTimer = null;         // auto-cancels a confirmation nobody answers
+  let confirmOpen = false;         // the shared confirmation row is on screen
+  let confirmAction = null;        // what its confirm button will run when pressed
+  let confirmFrom = null;          // the button that gets focus back when it closes
+  let nameOpen = false;            // the new-preset name field is on screen
+  let delOpen = false;             // delete mode: the preset buttons delete on a tap
+  let moveOpen = false;            // reorder mode: the preset buttons are draggable
+  // The order the buttons are shown in is a per-browser arrangement kept here; the presets
+  // themselves never move on the camera, so this is only ever a display order.
+  const ORDER_KEY = "hfs-nvr.presetOrder";
+  let orderMap = readOrder();
+  let dragEl = null;               // the button being dragged in reorder mode
+  let dragActive = false;
+
+  function readOrder() {
+    try {
+      const j = JSON.parse(localStorage.getItem(ORDER_KEY) || "{}");
+      return (j && typeof j === "object") ? j : {};
+    } catch (_) { return {}; }
+  }
+  function writeOrder() {
+    try { localStorage.setItem(ORDER_KEY, JSON.stringify(orderMap)); } catch (_) {}
+  }
+  // The camera's own order, rotated to the saved arrangement: tokens the user has not
+  // placed (fresh presets) keep the camera's order and land at the end.
+  function orderedList(list) {
+    const saved = orderMap[selected];
+    if (!Array.isArray(saved) || !saved.length) return list.slice();
+    const pool = new Map(list.map((p) => [String(p.token), p]));
+    const out = [];
+    saved.forEach((t) => {
+      const p = pool.get(String(t));
+      if (p) { out.push(p); pool.delete(String(t)); }
+    });
+    list.forEach((p) => { if (pool.has(String(p.token))) out.push(p); });
+    return out;
+  }
+
+  const camOf = (id) => cams.find((c) => c.id === id) || null;
+  const ptzOk = (id) => !!id && ptzCams.indexOf(id) >= 0;
+
+  /* ---------- camera picker ---------- */
+  // One place that changes the selected camera, shared by the sidebar buttons
+  // and the mobile dropdown, so the probe/preset reset can never be skipped.
+  function selectCam(id) {
+    if (!id || id === selected) return;
+    selected = id;
+    saveCam(id);   // remember it for the other pages
+    presets = { cam: "", list: [], ok: false };
+    render();
+    loadPresets();
+  }
+
+  function renderCamList() {
+    $camList.innerHTML = cams.map((c) => {
+      const can = ptzOk(c.id);
+      return `<button class="cam-item ${c.id === selected ? "active" : ""}" data-cam="${esc(c.id)}">
+        <span class="dot ${statusMeta(c.status).cls}"></span>
+        <span class="cam-name">${esc(c.name)}</span>
+        <span class="tag ${can ? "" : "off"}">${can ? "PTZ" : "no PTZ"}</span>
+      </button>`;
+    }).join("") || `<div class="empty" style="border:0;padding:24px 12px">No cameras</div>`;
+
+    $$("#camList .cam-item").forEach((b) =>
+      b.addEventListener("click", () => selectCam(b.dataset.cam)));
+
+    // keep the mobile dropdown in step with the same list (see .cam-select);
+    // the chip the buttons show becomes text here
+    const sel = $("#camSelect");
+    if (sel) {
+      sel.innerHTML = cams.length
+        ? camOptions(cams, selected, (c) => c.name + (ptzOk(c.id) ? "" : " — no PTZ"))
+        : `<option value="">No cameras</option>`;
+      sel.onchange = () => selectCam(sel.value);
+    }
+  }
+
+  /* ---------- view + controls ---------- */
+  function renderContent() {
+    // A repaint throws the controls away, so an arming hold or an open confirmation
+    // belongs to markup that is about to be replaced.
+    resetGestures();
+    const cam = camOf(selected);
+    if (!cam) {
+      $content.innerHTML = `<div class="empty">${cameraIconSVG(52)}<h3>Select a camera</h3>
+        <p>Pick a camera on the left to preview it and move it with the arrow pad.</p></div>`;
+      return;
+    }
+    const can = ptzOk(cam.id);
+    const meta = statusMeta(cam.status);
+    const live = !!cam.snap;
+
+    // The live picture is the same JPEG slide show the Live page uses: the
+    // visible frame is never the one being loaded, so it cannot flash black.
+    // The two frames sit in a zoom wrapper so a desktop zoom/pan is applied to one
+    // element and survives the per-second buffer swap (see setupZoom).
+    const stage = live
+      ? `<div class="zoom-layer" id="ptzZoom">
+           <img id="ptzSnapA" class="live-frame front" alt="Live view" decoding="async" draggable="false">
+           <img id="ptzSnapB" class="live-frame" alt="" aria-hidden="true" decoding="async" draggable="false">
+         </div>
+         <div class="state-tag" id="ptzTag"><span class="dot"></span><span id="ptzTagTxt">STARTING…</span></div>`
+      : shieldSVG("NO LIVE VIEW");
+
+    const controls = can ? `
+      <div class="panel ptz-ctl">
+        <div class="grp">
+          <div class="grp-h">Pan / Tilt</div>
+          <div class="dpad">
+            <span></span>
+            <button class="pbtn ptz-move" data-dir="up" title="Tilt up" aria-label="Tilt up">▲</button>
+            <span></span>
+            <button class="pbtn ptz-move" data-dir="left" title="Pan left" aria-label="Pan left">◀</button>
+            <button class="pbtn ptz-home"
+                    title="${canPresets
+                      ? 'Tap to go to the home position · hold to set home here'
+                      : 'Go to the home position'}"
+                    aria-label="${canPresets
+                      ? 'Home position: tap to go there, hold to set it here; with a keyboard, Enter goes and Shift+Enter sets'
+                      : 'Go to the home position'}">⌂</button>
+            <button class="pbtn ptz-move" data-dir="right" title="Pan right" aria-label="Pan right">▶</button>
+            <span></span>
+            <button class="pbtn ptz-move" data-dir="down" title="Tilt down" aria-label="Tilt down">▼</button>
+            <span></span>
+          </div>
+        </div>
+        <div class="grp">
+          <div class="grp-h">Zoom</div>
+          <div class="zbtns">
+            <button class="pbtn ptz-move" data-dir="zin" title="Zoom in">Zoom +</button>
+            <button class="pbtn ptz-move" data-dir="zout" title="Zoom out">Zoom −</button>
+          </div>
+        </div>
+        <div class="grp">
+          <div class="grp-h">Speed</div>
+          <div class="ptz-speed">
+            <input type="range" id="ptzSpeed" min="10" max="100" step="5"
+                   value="${Math.round(speed * 100)}" aria-label="PTZ speed">
+            <span id="ptzSpeedTxt">${Math.round(speed * 100)}%</span>
+          </div>
+        </div>
+        <div class="grp" id="presetGrp">
+          <div class="grp-h">Presets</div>
+          ${canPresets ? `<div class="preset-actions">
+            <button class="btn" id="presetSaveBtn"
+                    title="Save the camera's current position as a new preset">Save</button>
+            <button class="btn" id="presetMoveBtn"
+                    title="Reorder the preset buttons (the presets themselves stay put)">Reorder</button>
+            <button class="btn" id="presetDelBtn"
+                    title="Delete one of this camera's presets">Delete</button>
+          </div>` : ""}
+          <div class="presets" id="presetHost"></div>
+          <p class="ptz-note preset-del-hint" id="presetDelHint" hidden>Delete mode: tap a red
+            preset to remove it. Cancel or Esc backs out.</p>
+          <p class="ptz-note preset-move-hint" id="presetMoveHint" hidden>Reorder mode: drag a
+            green preset to a new place. The presets themselves stay put. Done or Esc finishes.</p>
+          <p class="ptz-note" id="presetNone" hidden></p>
+          <div class="preset-name" id="presetNameRow" hidden>
+            <input type="text" id="presetNameInput" maxlength="32" autocomplete="off"
+                   placeholder="Preset name" aria-label="Name for the new preset">
+            <button class="btn primary" id="presetNameSave">Save preset</button>
+            <button class="btn ghost" id="presetNameCancel">Cancel</button>
+          </div>
+        </div>
+        <div class="ptz-confirm" id="ptzConfirm" hidden>
+          <p class="ptz-note" id="ptzConfirmMsg"></p>
+          <div class="ptz-confirm-btns">
+            <button class="btn primary" id="ptzConfirmYes">Confirm</button>
+            <button class="btn ghost" id="ptzConfirmNo">Cancel</button>
+          </div>
+        </div>
+      </div>` : `
+      <div class="panel ptz-ctl">
+        <div class="grp-h">PTZ is off for this camera</div>
+        <p class="ptz-note">Tick <b>PTZ</b> on this camera's row in the Setup tab's Settings panel
+          (Cameras) to move it.</p>
+      </div>`;
+
+    $content.innerHTML = `
+      <h2 class="ptz-h">${esc(cam.name)}
+        <span class="statpill ${meta.cls}"><span class="dot"></span>${esc(meta.label)}</span>
+      </h2>
+      <div class="ptz-main">
+        <div class="ptz-view">
+          <div class="ptz-vid">${stage}</div>
+        </div>
+        ${controls}
+      </div>`;
+
+    bindControls(can);
+    renderPresets();
+  }
+
+  // Camera setup - the ONVIF probe and the stream-URL test - has its own page
+  // (web/admin.html). It used to live here, behind this help panel, which meant a
+  // PTZ viewer could run it; it is an administrator tool now, so this page neither
+  // offers it nor calls /probe.
+
+  /* ---------- help ---------- */
+  // One overlay for THIS page's whole vocabulary: the PTZ settings and the gestures
+  // behind the buttons. Camera setup has its own page (web/admin.html) with its own
+  // help. Sharing the controller (common.js) still stops a move and cancels an armed
+  // hold before the panel appears, so nothing keeps panning behind it.
+  const help = setupHelpOverlay(() => {
+    endMove(); endHold(null);
+    if (delOpen) closePresetDelete();
+    if (moveOpen) closePresetMove();
+  });
+
+  function renderPresets() {
+    const grp = $("#presetGrp");
+    const host = $("#presetHost");
+    if (!grp || !host) return;
+    const live = (presets.cam === selected) ? presets : null;
+    const ready = !!(live && live.ok && live.list.length);
+    // Delete and move only mean something while there are presets to act on: if the list is
+    // gone (camera switched, read failed, last preset removed) both modes stand themselves down.
+    if (!ready) { delOpen = false; moveOpen = false; }
+    // The group is always on screen: its Save, Reorder and Delete buttons are the way in, so
+    // they must not wait on the camera answering. Only a FAILURE earns a line here - a
+    // camera with no presets needs none, and everything the group does beyond the buttons
+    // is in Help.
+    const none = $("#presetNone");
+    if (none) {
+      if (live && !live.ok) {
+        none.hidden = false;
+        none.textContent = "This camera's presets could not be read — run the ONVIF probe "
+          + "on the Camera setup page.";
+      } else {
+        none.hidden = true;
+        none.textContent = "";
+      }
+    }
+    // Each mode button doubles as its own way out: it reads "Cancel"/"Done" and carries a
+    // colour while the mode is on. Red warns that a tap deletes; green means drag to reorder.
+    const delBtn = $("#presetDelBtn");
+    if (delBtn) {
+      delBtn.textContent = delOpen ? "Cancel" : "Delete";
+      delBtn.classList.toggle("armed", delOpen);
+      delBtn.title = delOpen
+        ? "Leave delete mode without removing anything"
+        : "Delete one of this camera's presets";
+    }
+    const moveBtn = $("#presetMoveBtn");
+    if (moveBtn) {
+      moveBtn.textContent = moveOpen ? "Done" : "Reorder";
+      moveBtn.classList.toggle("armed-move", moveOpen);
+      moveBtn.title = moveOpen
+        ? "Finish reordering the preset buttons"
+        : "Reorder the preset buttons (the presets themselves stay put)";
+    }
+    const dHint = $("#presetDelHint");
+    if (dHint) dHint.hidden = !delOpen;
+    const mHint = $("#presetMoveHint");
+    if (mHint) mHint.hidden = !moveOpen;
+    if (!live || !live.ok) { host.innerHTML = ""; return; }
+    const list = orderedList(live.list);
+    const mode = moveOpen ? " move-armed" : delOpen ? " del-armed" : "";
+    host.innerHTML = list.map((p) => {
+      const tip = moveOpen
+        ? "Drag to move this button"
+        : delOpen
+          ? `Delete ${esc(p.name)} — this cannot be undone`
+          : canPresets
+            ? `Go to ${esc(p.name)} · hold to overwrite it with where the camera is now`
+            : `Go to ${esc(p.name)}`;
+      return `<button class="pbtn preset-btn${mode}" data-token="${esc(p.token)}"
+        title="${tip}">${esc(p.name)}</button>`;
+    }).join("");
+    const btns = $$("#presetHost .preset-btn");
+    // Reorder mode: a button is a handle to drag, never a trigger, so a bare tap does nothing.
+    if (moveOpen) { btns.forEach((b) => b.addEventListener("pointerdown", startPresetDrag)); return; }
+    btns.forEach((b) => {
+      const p = list.find((x) => String(x.token) === b.dataset.token) || {};
+      const name = p.name || b.dataset.token;
+      // Delete mode: one tap on a red button removes that preset, with no confirmation -
+      // the red styling and the deliberate press are the safeguard here.
+      if (delOpen) { b.addEventListener("click", () => deletePreset(b.dataset.token, name)); return; }
+      // Without the write permission a preset is a plain "go there" button: no
+      // hold-to-overwrite, so there is nothing to arm and nothing to confirm.
+      if (!canPresets) { b.addEventListener("click", () => goPreset(b.dataset.token)); return; }
+      attachHold(b, () => goPreset(b.dataset.token), () => openConfirm(
+        'Overwrite the preset "' + name + '" so it points at where the camera is now? '
+        + "The position it holds today is replaced, and ONVIF cannot read it back.",
+        () => overwritePreset(b.dataset.token, name), b));
+    });
+  }
+
+  /* ---------- reorder mode: drag a preset button to a new place ---------- */
+  // Pointer-based, so a mouse, a pen and a finger all work. The drag only ever reorders the
+  // DOM; the camera is untouched, and the new arrangement is saved the moment the drag ends.
+  function startPresetDrag(e) {
+    if (e.button || dragActive) return;
+    const btn = e.currentTarget;
+    e.preventDefault();
+    dragActive = true;
+    dragEl = btn;
+    btn.classList.add("dragging");
+    // Listen on the window, not the button: the pointer may leave the button (or capture may
+    // be unavailable) and the drag still has to follow and, above all, still have to end.
+    window.addEventListener("pointermove", onPresetDrag);
+    window.addEventListener("pointerup", endPresetDrag);
+    window.addEventListener("pointercancel", endPresetDrag);
+  }
+
+  function onPresetDrag(e) {
+    if (!dragEl) return;
+    const host = $("#presetHost");
+    if (!host) return;
+    // Drop the dragged button before the first button whose midpoint is past the pointer (or
+    // whose row sits below it); past them all it goes to the end. This tracks a wrapped row.
+    let target = null;
+    for (const b of $$("#presetHost .preset-btn")) {
+      if (b === dragEl) continue;
+      const r = b.getBoundingClientRect();
+      if (e.clientY < r.top || (e.clientY <= r.bottom && e.clientX < r.left + r.width / 2)) {
+        target = b;
+        break;
+      }
+    }
+    if (target) host.insertBefore(dragEl, target);
+    else host.appendChild(dragEl);
+  }
+
+  function endPresetDrag() {
+    if (!dragEl) return;
+    const btn = dragEl;
+    dragEl = null;
+    dragActive = false;
+    btn.classList.remove("dragging");
+    window.removeEventListener("pointermove", onPresetDrag);
+    window.removeEventListener("pointerup", endPresetDrag);
+    window.removeEventListener("pointercancel", endPresetDrag);
+    // Read the arrangement straight back out of the DOM and remember it for this camera.
+    orderMap[selected] = $$("#presetHost .preset-btn").map((b) => b.dataset.token);
+    writeOrder();
+    renderPresets();
+  }
+
+  function bindControls(can) {
+    const sp = $("#ptzSpeed");
+    if (sp) sp.addEventListener("input", () => {
+      speed = Math.max(0.1, Math.min(1, Number(sp.value) / 100 || 0.6));
+      const t = $("#ptzSpeedTxt");
+      if (t) t.textContent = Math.round(speed * 100) + "%";
+    });
+
+    // ⌂: a tap goes home, a hold offers to set home here. The shared confirmation row
+    // and the preset controls are wired in the same pass - they all live in this markup.
+    const home = $("#content .ptz-home");
+    if (home) {
+      if (canPresets) {
+        attachHold(home, goHome, () => openConfirm(
+          "Set home here? The camera's current pan, tilt and zoom become its home position. "
+          + "That replaces the home it has now - the old one cannot be read back over ONVIF, "
+          + "so this cannot be undone.",
+          setHomeHere, home));
+      } else {
+        // No write permission: ⌂ only goes home, so a tap (or Enter) is the whole
+        // control and there is no hold to arm.
+        home.addEventListener("click", goHome);
+      }
+    }
+    const cYes = $("#ptzConfirmYes");
+    const cNo = $("#ptzConfirmNo");
+    if (cYes) cYes.addEventListener("click", runConfirm);
+    if (cNo) cNo.addEventListener("click", () => closeConfirm(true));
+    const delBtn = $("#presetDelBtn");
+    if (delBtn) delBtn.addEventListener("click", openPresetDelete);
+    const moveBtn = $("#presetMoveBtn");
+    if (moveBtn) moveBtn.addEventListener("click", openPresetMove);
+    const saveBtn = $("#presetSaveBtn");
+    const nameSave = $("#presetNameSave");
+    const nameCancel = $("#presetNameCancel");
+    const nameInput = $("#presetNameInput");
+    if (saveBtn) saveBtn.addEventListener("click", openPresetName);
+    if (nameSave) nameSave.addEventListener("click", saveNewPreset);
+    if (nameCancel) nameCancel.addEventListener("click", () => closePresetName());
+    if (nameInput) nameInput.addEventListener("keydown", (e) => {
+      // The global handler deliberately ignores keys from an <input>, so Enter and
+      // Escape are wired here: Enter saves, Escape backs out.
+      if (e.key === "Enter") { e.preventDefault(); saveNewPreset(); }
+      else if (e.key === "Escape") { e.preventDefault(); closePresetName(); }
+    });
+
+    if (!can) return;
+    $$("#content .ptz-move").forEach((btn) => {
+      const dir = DIRS[btn.dataset.dir];
+      if (!dir) return;
+      btn.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        if (btn.setPointerCapture && e.pointerId != null) {
+          try { btn.setPointerCapture(e.pointerId); } catch (_) {}
+        }
+        beginMove(dir, btn);
+      });
+      btn.addEventListener("pointerup", endMove);
+      btn.addEventListener("pointercancel", endMove);
+      btn.addEventListener("pointerleave", endMove);
+      btn.addEventListener("contextmenu", (e) => e.preventDefault());
+      btn.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); beginMove(dir, btn); }
+      });
+      btn.addEventListener("keyup", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); endMove(); }
+      });
+      btn.addEventListener("blur", endMove);
+    });
+  }
+
+  /* ---------- PTZ commands ---------- */
+  // A hold is one long ContinuousMove, kept alive by re-sending until the button
+  // is released, then an explicit Stop. The plugin also stops a move that stops
+  // being refreshed, so a lost "release" cannot leave the camera panning.
+  function beginMove(dir, btn) {
+    if (!ptzOk(selected)) return;
+    if (holding) endMove();
+    holding = true;
+    holdDir = dir;
+    if (btn) btn.classList.add("pressed");
+    sendMove();
+    holdResend = setInterval(sendMove, 1200);
+    holdGuard = setTimeout(endMove, 12000);
+  }
+
+  function sendMove() {
+    if (!holding || !holdDir) return;
+    ptzRequest({
+      action: "move",
+      x: (holdDir.x * speed).toFixed(3),
+      y: (holdDir.y * speed).toFixed(3),
+      z: (holdDir.z * speed).toFixed(3),
+    }).catch(noteErr);
+  }
+
+  function endMove() {
+    if (!holding) return;
+    holding = false;
+    holdDir = null;
+    if (holdResend) { clearInterval(holdResend); holdResend = null; }
+    if (holdGuard) { clearTimeout(holdGuard); holdGuard = null; }
+    $$("#content .pbtn.pressed").forEach((b) => b.classList.remove("pressed"));
+    ptzRequest({ action: "stop" }).catch(() => {});
+  }
+
+  async function ptzRequest(params) {
+    if (!selected) return { ok: false };
+    const q = new URLSearchParams(Object.assign({ cam: selected }, params));
+    const r = await fetch("ptz?" + q.toString(), {
+      method: "POST",
+      // A custom header, so a cross-origin page cannot even attempt this: the
+      // browser would have to preflight, and the plugin refuses those.
+      headers: { "x-hfs-nvr": "ptz" },
+      cache: "no-store",
+    });
+    let j = {};
+    try { j = await r.json(); } catch (_) {}
+    if (!r.ok || j.ok === false) throw new Error(j.error || ("HTTP " + r.status));
+    return j;
+  }
+
+  function noteErr(e) {
+    const msg = (e && e.message) || "PTZ command failed";
+    const now = Date.now();
+    // A held button keeps re-sending, so do not stack one toast per attempt.
+    if (msg === lastErrMsg && (now - lastErrAt) < 4000) return;
+    lastErrMsg = msg;
+    lastErrAt = now;
+    toast("PTZ: " + msg, "error");
+  }
+
+  /* ---------- press-and-hold buttons: tap acts, hold offers a write ---------- */
+  // One controller for ⌂ and for every preset button. A tap does the obvious thing;
+  // a hold fills the button and, on release, opens the shared confirmation. The hold
+  // itself sends nothing, so a long press cannot rewrite a camera position by accident.
+  function attachHold(btn, onTap, onHold) {
+    btn.addEventListener("pointerdown", (e) => {
+      // Left button, pen or touch only, and one hold at a time: a second finger
+      // would otherwise orphan the arming timer.
+      if (e.button || holdTimer) return;
+      // preventDefault keeps focus off the button, so a tap does not take the arrow
+      // keys away from the page.
+      e.preventDefault();
+      try { btn.setPointerCapture(e.pointerId); } catch (_) {}
+      holdBusy = true;
+      holdArmed = false;
+      btn.classList.add("arming");              // the fill IS the hold feedback
+      holdTimer = setTimeout(() => { holdTimer = null; holdArmed = true; }, HOLD_MS);
+    });
+    btn.addEventListener("pointerup", () => {
+      const armed = holdArmed;
+      holdArmed = false;
+      holdBusy = false;
+      if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+      btn.classList.remove("arming");
+      // Acting on the release matters: the row must never appear under a finger that
+      // is still down, or that finger's release could land on the confirm button.
+      if (armed) onHold(); else onTap();
+    });
+    btn.addEventListener("pointercancel", () => endHold(btn));
+    btn.addEventListener("pointerleave", (e) => {
+      // Only matters when the pointer was NOT captured: without capture a release off
+      // the button never arrives, which would leave the arming flag set and stall every
+      // repaint. With capture the release always comes back here.
+      if (!btn.hasPointerCapture || !btn.hasPointerCapture(e.pointerId)) endHold(btn);
+    });
+    btn.addEventListener("contextmenu", (e) => e.preventDefault());
+    // Keyboard equivalents: Enter/Space taps, Shift+Enter/Space holds.
+    btn.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      if (e.repeat) return;
+      if (e.shiftKey) onHold(); else onTap();
+    });
+  }
+
+  function endHold(btn) {
+    if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+    holdBusy = false;
+    holdArmed = false;
+    if (btn) btn.classList.remove("arming");
+    else $$("#content .arming").forEach((b) => b.classList.remove("arming"));
+  }
+
+  /* ---------- the shared confirmation, used by every write ---------- */
+  function openConfirm(msg, action, from) {
+    const row = $("#ptzConfirm");
+    if (!row || !ptzOk(selected)) return;
+    const m = $("#ptzConfirmMsg");
+    if (m) m.textContent = msg;
+    row.hidden = false;
+    confirmOpen = true;
+    confirmAction = action;
+    confirmFrom = from || null;
+    if (confirmTimer) clearTimeout(confirmTimer);
+    confirmTimer = setTimeout(() => closeConfirm(false), CONFIRM_MS);
+    // Focus CANCEL, not the confirm button: these writes cannot be undone, so the
+    // control a stray Enter or Space lands on has to be the harmless one. A keyboard
+    // user confirms with Tab then Enter, and Escape cancels outright.
+    const no = $("#ptzConfirmNo");
+    if (no) no.focus();
+  }
+
+  function closeConfirm(refocus) {
+    if (confirmTimer) { clearTimeout(confirmTimer); confirmTimer = null; }
+    const row = $("#ptzConfirm");
+    if (row) row.hidden = true;
+    confirmOpen = false;
+    confirmAction = null;
+    if (refocus && confirmFrom && confirmFrom.isConnected) confirmFrom.focus();
+    confirmFrom = null;
+  }
+
+  function runConfirm() {
+    const act = confirmAction;
+    closeConfirm(false);
+    if (typeof act === "function") act();
+  }
+
+  /* ---------- home ---------- */
+  function goHome() {
+    endMove();
+    ptzRequest({ action: "home" }).catch(noteErr);
+  }
+
+  function setHomeHere() {
+    const cam = selected;
+    endMove();                        // never write a home position mid-move
+    ptzRequest({ action: "sethome" })
+      .then(() => {
+        if (selected === cam) toast("PTZ: home position set to where the camera is now");
+      })
+      .catch((e) => { if (selected === cam) noteErr(e); });
+  }
+
+  /* ---------- presets: go, overwrite, create ---------- */
+  function goPreset(token) {
+    endMove();                        // a goto must not race the pad's re-sends
+    ptzRequest({ action: "preset", token }).catch(noteErr);
+  }
+
+  function overwritePreset(token, name) {
+    const cam = selected;
+    endMove();
+    // The existing name is resent with the token: cameras that drop the label when
+    // they only receive a token would otherwise rename the button.
+    ptzRequest({ action: "setpreset", token, name })
+      .then(() => {
+        if (selected !== cam) return;
+        toast("PTZ: preset " + name + " now points at this position");
+        loadPresets();
+      })
+      .catch((e) => { if (selected === cam) noteErr(e); });
+  }
+
+  function suggestPresetName() {
+    const list = (presets.cam === selected) ? presets.list : [];
+    return String(list.length + 1);
+  }
+
+  function openPresetName() {
+    const row = $("#presetNameRow");
+    if (!row) return;
+    closePresetDelete();              // one mode at a time
+    closePresetMove();
+    row.hidden = false;
+    nameOpen = true;
+    const inp = $("#presetNameInput");
+    if (inp) {
+      inp.value = suggestPresetName();
+      try { inp.focus(); inp.select(); } catch (_) {}
+    }
+  }
+
+  function closePresetName() {
+    const row = $("#presetNameRow");
+    if (row) row.hidden = true;
+    nameOpen = false;
+  }
+
+  /* Delete is a mode, not a dialog: pressing Delete turns every preset button red, and a
+     single tap on one removes that preset straight away - ONVIF cannot read the position
+     back, so the deliberate red press is the safeguard rather than a confirmation. Pressing
+     Delete again (it reads "Cancel") or Escape leaves the mode with nothing removed. */
+  function openPresetDelete() {
+    if (delOpen) { closePresetDelete(); return; }   // the button toggles the mode off
+    const live = (presets.cam === selected && presets.ok) ? presets.list : [];
+    // Delete is always visible, so when there is nothing to pick say why instead of
+    // turning nothing red.
+    if (!live.length) {
+      toast(presets.ok
+        ? "PTZ: this camera has no presets to delete"
+        : "PTZ: this camera's presets could not be read, so there is nothing to delete",
+        "error");
+      return;
+    }
+    closePresetName();                // one mode at a time
+    closePresetMove();
+    delOpen = true;
+    renderPresets();                  // repaints the buttons red and flips the button label
+  }
+
+  function closePresetDelete() {
+    if (!delOpen) return;
+    delOpen = false;
+    renderPresets();
+  }
+
+  /* Reorder is the same shape as delete, but harmless: it only rearranges the buttons on
+     screen. The camera's presets keep their tokens and positions, and the order is saved
+     per browser. Pressing Reorder again (it reads "Done") or Escape leaves the mode. */
+  function openPresetMove() {
+    if (moveOpen) { closePresetMove(); return; }    // the button toggles the mode off
+    const live = (presets.cam === selected && presets.ok) ? presets.list : [];
+    if (!live.length) {
+      toast(presets.ok
+        ? "PTZ: this camera has no presets to reorder"
+        : "PTZ: this camera's presets could not be read, so there is nothing to reorder",
+        "error");
+      return;
+    }
+    closePresetName();                // one mode at a time
+    closePresetDelete();
+    moveOpen = true;
+    renderPresets();
+  }
+
+  function closePresetMove() {
+    if (!moveOpen) return;
+    moveOpen = false;
+    renderPresets();
+  }
+
+  function deletePreset(token, name) {
+    const cam = selected;
+    endMove();
+    ptzRequest({ action: "removepreset", token })
+      .then(() => {
+        if (selected !== cam) return;
+        toast("PTZ: deleted preset " + name);
+        loadPresets();               // repaints the buttons, keeping delete mode on
+      })
+      .catch((e) => { if (selected === cam) noteErr(e); });
+  }
+
+  function saveNewPreset() {
+    const cam = selected;
+    const inp = $("#presetNameInput");
+    const name = (((inp && inp.value) || "").trim().slice(0, 32)) || suggestPresetName();
+    endMove();
+    // No token: this asks the camera for a free slot, so the reply carries the new
+    // token and the list is read back afterwards.
+    ptzRequest({ action: "setpreset", name })
+      .then(() => {
+        if (selected !== cam) return;
+        closePresetName();
+        toast("PTZ: saved preset " + name);
+        loadPresets();
+      })
+      .catch((e) => { if (selected === cam) noteErr(e); });
+  }
+
+  function resetGestures() {
+    endHold(null);                    // also drops any leftover arming fill
+    if (confirmTimer) { clearTimeout(confirmTimer); confirmTimer = null; }
+    confirmOpen = false;
+    confirmAction = null;
+    confirmFrom = null;
+    nameOpen = false;
+    delOpen = false;
+    moveOpen = false;
+    dragEl = null;
+    dragActive = false;
+  }
+
+  async function loadPresets() {
+    const id = selected;
+    if (!id || !ptzOk(id)) return;
+    try {
+      const j = await ptzRequest({ action: "presets" });
+      if (selected !== id) return;      // the user moved on while we waited
+      presets = { cam: id, list: Array.isArray(j.presets) ? j.presets : [], ok: true };
+    } catch (e) {
+      // Silent on purpose: plenty of cameras refuse to list presets (no PTZ service,
+      // no ONVIF login). ok:false keeps the group hidden rather than offering a Save
+      // button that cannot work, and the reason is already in the HFS console.
+      presets = { cam: id, list: [], ok: false };
+    }
+    renderPresets();
+  }
+
+  /* ---------- live snapshot slide show ---------- */
+  let snapTimer = null, snapFails = 0, frontFrame = null, snapToken = 0;
+
+  function frameEls() { return [$("#ptzSnapA"), $("#ptzSnapB")].filter(Boolean); }
+
+  function stopSnap() {
+    snapToken++;
+    if (snapTimer) { clearTimeout(snapTimer); snapTimer = null; }
+    frameEls().forEach((el) => el.removeAttribute("src"));
+    frontFrame = null;
+  }
+
+  function setTag(txt, kind) {
+    const d = $("#ptzTag");
+    if (!d) return;
+    const dot = d.querySelector(".dot");
+    if (dot) dot.style.background =
+      kind === "online" ? "var(--ok)" : kind === "offline" ? "var(--bad)" : "var(--accent)";
+    const t = $("#ptzTagTxt");
+    if (t) t.textContent = txt;
+  }
+
+  function startSnap() {
+    stopSnap();
+    const cam = camOf(selected);
+    const els = frameEls();
+    if (!cam || els.length < 2) return;
+    if (!cam.snap) return;            // no live output: the stage shows a shield
+    const token = snapToken;
+    snapFails = 0;
+    frontFrame = els[0];
+    const fps = Math.max(1, Number(cam.snap_fps) || 1);
+    const period = Math.max(100, Math.round(1000 / fps));
+    setTag("STARTING…", "connecting");
+
+    const fetchFrame = () => {
+      if (token !== snapToken) return;
+      const back = frontFrame === els[0] ? els[1] : els[0];   // the hidden buffer
+      back.onload = () => {
+        if (token !== snapToken) return;
+        const flip = () => {
+          if (token !== snapToken) return;
+          snapFails = 0;
+          frontFrame.classList.remove("front");
+          back.classList.add("front");
+          frontFrame = back;
+          setTag("LIVE", "online");
+          snapTimer = setTimeout(fetchFrame, period);
+        };
+        // decode() resolves only once the frame can actually be painted
+        if (typeof back.decode === "function") back.decode().then(flip, flip);
+        else flip();
+      };
+      back.onerror = () => {
+        if (token !== snapToken) return;
+        snapFails++;
+        setTag(snapFails > 2 ? "SIGNAL LOST — retrying" : "WAITING FOR FRAME…", "offline");
+        snapTimer = setTimeout(fetchFrame, Math.min(5000, period * 2 * Math.min(snapFails, 5)));
+      };
+      back.src = cam.snap + "?t=" + Date.now();
+    };
+    fetchFrame();
+  }
+
+  /* ---------- preview zoom & pan (desktop) ---------- */
+  // The same idea as the Live page's full-screen viewer: the transform is applied to
+  // the wrapper around BOTH buffers, so the per-second frame swap never resets it.
+  // Unlike the viewer, this markup is REBUILT on every render, so the bindings are
+  // re-created here each time; the zoom itself is kept in ptzZoom and re-applied, so
+  // a status repaint does not throw the zoom away. Switching camera resets it.
+  const ptzZoom = { scale: 1, x: 0, y: 0, cam: null };
+  let ptzZoomCtl = null;        // the current render's zoom controls, for the keyboard
+  const ptzFinePointer = !!(window.matchMedia
+    && window.matchMedia("(hover: hover) and (pointer: fine)").matches);
+
+  function setupZoom() {
+    if (ptzZoom.cam !== selected) { ptzZoom.cam = selected; ptzZoom.scale = 1; ptzZoom.x = 0; ptzZoom.y = 0; }
+    const layer = $("#ptzZoom");
+    const host = layer && layer.parentElement;
+    if (!layer || !host) return;                 // a shield, or no camera: nothing to zoom
+    if (!ptzFinePointer) return;                 // a phone keeps its own pinch
+
+    const apply = () => {
+      layer.style.transform = `translate(${ptzZoom.x}px, ${ptzZoom.y}px) scale(${ptzZoom.scale})`;
+      layer.style.cursor = ptzZoom.scale > 1 ? "grab" : "";
+    };
+    // Keep the picture covering its box, so a pan can never drag it off and show black.
+    const clamp = () => {
+      const w = host.clientWidth, h = host.clientHeight;
+      const maxX = Math.max(0, (w * ptzZoom.scale - w) / 2);
+      const maxY = Math.max(0, (h * ptzZoom.scale - h) / 2);
+      ptzZoom.x = Math.min(maxX, Math.max(-maxX, ptzZoom.x));
+      ptzZoom.y = Math.min(maxY, Math.max(-maxY, ptzZoom.y));
+    };
+    const set = (scale, cx, cy) => {
+      const next = Math.min(8, Math.max(1, scale));
+      const k = next / ptzZoom.scale;
+      ptzZoom.x = cx - (cx - ptzZoom.x) * k;
+      ptzZoom.y = cy - (cy - ptzZoom.y) * k;
+      ptzZoom.scale = next;
+      clamp(); apply();
+    };
+    const reset = () => { ptzZoom.scale = 1; ptzZoom.x = 0; ptzZoom.y = 0; apply(); };
+    const pointAt = (clientX, clientY) => {
+      const r = host.getBoundingClientRect();
+      return [clientX - (r.left + r.width / 2), clientY - (r.top + r.height / 2)];
+    };
+
+    // Handed to the keyboard handler (bound once, below) so it drives THIS render's layer.
+    ptzZoomCtl = { nudge: (f) => set(ptzZoom.scale * f, 0, 0), reset };
+    // Bound to the IMAGE layer, never .ptz-vid, so nothing outside the picture can reach it.
+    layer.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const [cx, cy] = pointAt(e.clientX, e.clientY);
+      set(ptzZoom.scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15), cx, cy);
+    }, { passive: false });
+    // An <img> is natively draggable; without this a pan is hijacked by the browser's
+    // own image drag and pointermove stops dead.
+    layer.addEventListener("dragstart", (e) => e.preventDefault());
+    let drag = null;
+    layer.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || ptzZoom.scale <= 1) return;
+      e.preventDefault();
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, ox: ptzZoom.x, oy: ptzZoom.y };
+      try { layer.setPointerCapture(e.pointerId); } catch (_) { /* not fatal */ }
+      layer.style.cursor = "grabbing";
+    });
+    layer.addEventListener("pointermove", (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      ptzZoom.x = drag.ox + (e.clientX - drag.x);
+      ptzZoom.y = drag.oy + (e.clientY - drag.y);
+      clamp(); apply();
+    });
+    const endDrag = (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      try { layer.releasePointerCapture(drag.id); } catch (_) { /* already gone */ }
+      drag = null;
+      layer.style.cursor = ptzZoom.scale > 1 ? "grab" : "";
+    };
+    layer.addEventListener("pointerup", endDrag);
+    layer.addEventListener("pointercancel", endDrag);
+    layer.addEventListener("dblclick", (e) => {
+      e.preventDefault();
+      if (ptzZoom.scale > 1) { reset(); return; }
+      const [cx, cy] = pointAt(e.clientX, e.clientY);
+      set(2, cx, cy);
+    });
+    apply();          // re-apply after a repaint, so a status tick keeps the zoom
+  }
+
+  // Keyboard zoom for the preview (there is no on-screen bar any more): + / = in,
+  // - / _ out, 0 to fit. Bound once; it drives whatever layer the latest render produced.
+  window.addEventListener("keydown", (e) => {
+    if (!ptzZoomCtl || !ptzFinePointer || help.isOpen()) return;
+    const t = e.target;
+    if (t && t.closest && t.closest("input, select, textarea")) return;
+    if (e.key === "+" || e.key === "=") { e.preventDefault(); ptzZoomCtl.nudge(1.25); }
+    else if (e.key === "-" || e.key === "_") { e.preventDefault(); ptzZoomCtl.nudge(1 / 1.25); }
+    else if (e.key === "0") { e.preventDefault(); ptzZoomCtl.reset(); }
+  });
+
+  /* ---------- keyboard ---------- */
+  window.addEventListener("keydown", (e) => {
+    // The help overlay is a reading surface: while it is up it owns Escape, and the
+    // arrow keys must not pan the camera behind it.
+    if (help.isOpen()) {
+      if (e.key === "Escape") { e.preventDefault(); help.closeHelp(); }
+      return;
+    }
+    if (!ptzOk(selected) || e.metaKey || e.ctrlKey || e.altKey) return;
+    // Escape backs out of a confirmation, the name field, delete mode or reorder mode from
+    // anywhere, including from the buttons themselves, which is where focus sits.
+    if (e.key === "Escape" && (confirmOpen || nameOpen || delOpen || moveOpen)) {
+      e.preventDefault();
+      if (confirmOpen) closeConfirm(true);
+      else if (nameOpen) closePresetName();
+      else if (delOpen) closePresetDelete();
+      else closePresetMove();
+      return;
+    }
+    const t = e.target;
+    // Anything interactive owns its own keys. Without this, Space on a focused
+    // direction button both started a move AND fired "home", and Space on a
+    // focused link or summary would have sent a home command instead of activating.
+    if (t && t.closest && t.closest("input, select, textarea, button, summary, a")) return;
+    const k = KEY_DIR[e.key];
+    if (k) {
+      e.preventDefault();
+      if (holding && holdDir === DIRS[k]) return;   // key repeat: already moving
+      endMove();
+      beginMove(DIRS[k], $(`#content .ptz-move[data-dir="${k}"]`));
+      return;
+    }
+    if (e.key === "Home" || e.key === " ") {
+      e.preventDefault();
+      goHome();
+    }
+  });
+  window.addEventListener("keyup", (e) => { if (KEY_DIR[e.key]) endMove(); });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) return;
+    endMove();
+    endHold(null);                       // an arming hold would be released into nothing
+  });
+
+  /* ---------- render ---------- */
+  function render() {
+    renderCamList();
+    renderContent();
+    setupZoom();      // the preview markup was just rebuilt: re-bind its zoom/pan
+    startSnap();
+  }
+
+  function updatePill() {
+    const n = ptzCams.length;
+    $("#ptzPill").innerHTML =
+      `<span class="dot ${n ? "st-online" : "st-idle"}"></span><span class="n">${n}</span> movable`;
+  }
+
+  /* ---------- polling ---------- */
+  async function tick() {
+    try {
+      const [st, acc] = await Promise.all([
+        fetchJSON("state/cameras.json"),
+        fetchJSON("state/access.json").catch(() => null),
+      ]);
+      banner.innerHTML = "";
+      if (st && st.title) {
+        document.title = st.title + " · PTZ";
+        const b = $("#brandTitle");
+        if (b) b.textContent = st.title;
+      }
+      cams = (st && st.cameras) || [];
+      ptzCams = (acc && Array.isArray(acc.ptz_cameras)) ? acc.ptz_cameras : [];
+      canPresets = !!(acc && acc.allow_presets);
+      applyCaps(acc);   // hide tabs this account may not open
+
+      if (!selected || !camOf(selected)) {
+        const want = new URLSearchParams(location.search).get("cam");
+        const keep = savedCam();
+        // explicit ?cam= wins, then the camera carried over from another page,
+        // then a PTZ-capable camera, then the first configured one
+        const pick = (want && camOf(want)) ? want
+          : (keep && camOf(keep)) ? keep
+          : (ptzCams.find((id) => camOf(id)) || (cams[0] && cams[0].id) || null);
+        if (pick !== selected) {
+          selected = pick;
+          saveCam(pick);
+          presets = { cam: "", list: [], ok: false };
+          loadPresets();
+        }
+      }
+
+      const sig = cams.map((c) =>
+        `${c.id}:${c.status}:${c.snap ? 1 : 0}:${c.snap_fps}`).join("|")
+        + "#" + ptzCams.join(",")
+        + "|" + (canPresets ? "w" : "r");
+      // Never rebuild the view under a held button or an open confirmation: the
+      // replacement element would swallow the pointerup, and a repaint would throw
+      // away what is being read or typed. The next tick catches up either way.
+      if (sig !== lastSig && !holding && !holdBusy && !confirmOpen && !nameOpen && !delOpen
+          && !moveOpen) {
+        lastSig = sig; render();
+      }
+      updatePill();
+    } catch (e) {
+      lastSig = "";
+      banner.innerHTML = `<div class="banner">⚠ Cannot read the camera state (${esc(e.message)}).
+        Start the recorder; it writes <b>state/cameras.json</b> automatically.</div>`;
+    }
+  }
+
+  bootNav();
+  help.bindHelp();
+  tick();
+  setInterval(tick, 5000);
+  </script>
+</body>
+</html>

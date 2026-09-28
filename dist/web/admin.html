@@ -1,0 +1,1628 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Camera setup · HFS NVR</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body data-page="admin">
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="bt">
+        <strong id="brandTitle">HFS NVR</strong>
+        <small>IP camera network recorder</small>
+      </span>
+    </div>
+    <nav class="tabs">
+      <a href="index.html" data-page="live">Live</a>
+      <a href="recordings.html" data-page="recordings">Recordings</a>
+      <a href="ptz.html" data-page="ptz">PTZ</a>
+      <!-- Shown only to an HFS administrator; applyCaps() hides it when
+           state/access.json says this account is not one. The server refuses the
+           page itself as well, so hiding is convenience, not the boundary. -->
+      <a href="admin.html" data-page="admin">Setup</a>
+    </nav>
+    <div class="topmeta">
+      <span class="pill" id="camPill"><span class="dot st-idle"></span><span id="camPillTxt">loading…</span></span>
+      <button class="help-btn" id="helpBtn" type="button"
+              title="Help for this page" aria-label="Help for this page">?</button>
+      <span id="clock"></span>
+    </div>
+  </header>
+
+  <main>
+    <div id="banner"></div>
+
+    <!-- The settings panel: the single place this plugin is configured. It draws
+         itself from the schema the plugin publishes (config?action=get), so a
+         setting added to plugin.js appears here without a change to this file, and
+         it saves through the plugin's own /config endpoint, which writes with HFS's
+         api.setConfig - the identical path the admin panel used to take. The server
+         refuses the page and the endpoint to anyone who is not an HFS administrator.
+         It is a plain panel rather than a <details> because it is now the point of
+         the page; it also sits outside #content, so the 5s status repaint can never
+         rebuild it out from under someone typing in it. -->
+    <section class="panel settings-panel" id="settingsPanel">
+      <h3>Settings <span class="settings-state" id="settingsState"></span></h3>
+      <p class="ptz-note">Every setting for the NVR plugin is edited and saved here.
+        Only an HFS administrator can open this page or save these values.
+        <b>Camera credentials are shown in the camera rows below</b>, so treat this page
+        as a password page.</p>
+      <div id="settingsForm"><p class="ptz-note">Loading settings…</p></div>
+      <div class="settings-actions">
+        <button class="btn primary" id="settingsSave" type="button">Save</button>
+        <button class="btn ghost" id="settingsReload" type="button">Reload</button>
+        <span class="ptz-note" id="settingsMsg"></span>
+      </div>
+    </section>
+
+    <!-- The "find cameras" scan is not here: it is rendered inside the Cameras section of the
+         Settings panel above, by scanHtml() below, so that finding a camera and adding it sit
+         together. Administrator-only, like the rest of this page: the server refuses
+         non-private targets and bounds the work, so it cannot become a way to sweep a network
+         that is not yours, and it reports only - nothing it does changes a camera row. -->
+
+    <!-- mobile camera picker: shown only on narrow screens (see .cam-select) -->
+    <select id="camSelect" class="cam-select" aria-label="Choose a camera"></select>
+    <div class="split">
+      <aside class="cams" id="camList"></aside>
+      <section class="list" id="content"></section>
+    </div>
+  </main>
+
+  <!-- Help: this page's own, and nothing else's. Camera setup only - the PTZ
+       gestures, presets and home live on the PTZ page, and the live wall and clip
+       browser have their own help. A page-level overlay rather than part of
+       <main>, so the 5s status repaint cannot rebuild it out from under someone
+       reading it. -->
+  <div class="overlay" id="helpOverlay" role="dialog" aria-modal="true"
+       aria-labelledby="helpTitle" aria-hidden="true">
+    <div class="modal help">
+      <div class="modal-head">
+        <span class="m-title" id="helpTitle">Camera setup help</span>
+        <button class="x" id="helpX" aria-label="Close help">×</button>
+      </div>
+      <div class="help-body">
+
+        <section class="help-sec">
+          <h4>The Settings panel</h4>
+          <ul>
+            <li>The form is built from the plugin's schema, so it matches the running build. Fields
+              that only apply in some cases appear when their switch is on.</li>
+            <li><b>Save</b> writes only what you changed; a refused field is reported instead of
+              written. Values are stored by HFS itself.</li>
+            <li><b>Reload</b> re-reads the values and re-detects the storage volumes, so a disk you
+              just mounted or an account you just created appears without a restart.</li>
+            <li>The <b>Selected accounts</b> pickers show who is chosen as removable tags and add
+              from a dropdown you can filter, so hundreds of accounts still cost one row.</li>
+            <li>Changing <b>Web path</b> moves this page's own address, and the page follows it by
+              itself.</li>
+            <li>Camera rows carry the camera login: an untouched password field keeps the stored
+              password, a changed one replaces it, and <b>Show</b> unmasks it — the value is already
+              part of this page.</li>
+          </ul>
+        </section>
+
+        <section class="help-sec">
+          <h4>Cameras: finding one, or adding one by hand</h4>
+          <p><b>Scan</b> looks for cameras you have not configured yet, in one action, because the
+            two ways find different cameras:</p>
+          <ul>
+            <li><b>ONVIF discovery</b> — one multicast probe, and every camera on the segment
+              answers with its name and device URL. This is what finds a camera whose services sit
+              on an unusual port. It needs multicast to reach the LAN, so a default Docker bridge
+              network often finds nothing.</li>
+            <li><b>Subnet sweep</b> — the ports cameras usually answer on (RTSP 554; HTTP
+              80/8080/8000; the ONVIF-off-port candidates 8899/2020; Dahua 37777; Xiongmai 34567),
+              each asked what it is, so a result can read <i>RTSP, Server: Hikvision</i> rather than
+              just "open".</li>
+          </ul>
+          <p>Both sets of results land in one list. The box sits inside the <b>Cameras</b> section,
+            under the camera list. Give it an address, a range (<code>192.168.1.10-40</code>) or a
+            subnet of <code>/24</code> or narrower; the field starts with this host's own subnet,
+            and <b>Extended port set</b> adds the less common ports. A mostly-dead subnet can take a
+            minute or two — <b>Stop</b> ends it early.</p>
+          <p>A scan only reports. <b>Add to cameras</b> puts a row into the list just above, carrying
+            the name, the stream URL and the ONVIF port it found: type the login and press
+            <b>Save</b>. A result whose address is already configured shows <b>in cameras</b>
+            instead. <b>Manual</b>, beside <b>Scan</b>, adds an empty row for a camera you already
+            know the address of. Each row stays folded to its name and a <b>▸ Edit</b> button, so
+            a long camera list does not bury the rest of the settings; press it to open the row's
+            fields, and press it again to fold them away. The <b>↑</b>, <b>↓</b> and <b>Remove</b>
+            buttons sit beside it and work whether the row is open or closed, so reordering never
+            means opening a camera. Then use <b>Probe & test</b> to confirm the exact path, because
+            a guessed path is the usual reason a camera still will not come up.</p>
+          <p class="help-aside">Only private addresses are accepted, a scan covers at most a /24, and
+            only one scan runs at a time — so the HFS host cannot be turned into an internet
+            scanner, and the cloud metadata address is out of reach.</p>
+        </section>
+
+        <section class="help-sec">
+          <h4>Probe & test — one press</h4>
+          <p>It runs both halves of a diagnosis, in order:</p>
+          <ul>
+            <li><b>ONVIF probe</b> — the camera's own media profiles and stream URLs
+              (<code>GetStreamUri</code>). It tries the configured ONVIF address, then the usual
+              ports on the same host (80, 8899, 8000, 8080), and reports which one answered. It also
+              reports whether that ONVIF exposes a <b>PTZ service</b>, the direct answer to "why does
+              the arrow pad do nothing?". Each profile comes back with its name, resolution and the
+              exact URL the camera wants you to use.</li>
+            <li><b>Stream test</b> — the recorder's own ffmpeg against the URL the recorder is
+              actually using (same binary, same transport), decoding three seconds of it. A pass
+              means the recorder can use it too; a failure comes back with ffmpeg's own words plus a
+              verdict: wrong password, path not found, unreachable, or not a video stream.</li>
+          </ul>
+          <p>The ONVIF answer appears as soon as it arrives, while ffmpeg is still working, so the
+            panel is never blank. The test always runs, even when the probe found no ONVIF at all
+            — ONVIF switched off with a stream URL that still works is the commonest reason this
+            tool is opened.</p>
+          <p>Each URL the camera reported is then tested too, one at a time. A stream that decodes
+            turns <b>green</b> and offers <b>Use stream</b>; one that fails turns <b>red</b> and
+            shows why, with no button to apply it.</p>
+        </section>
+
+        <section class="help-sec">
+          <h4>Reading the report</h4>
+          <ul>
+            <li><b>Addresses tried</b> lists everything attempted with the error for each — how you
+              prove that a camera answers ONVIF nowhere.</li>
+            <li><b>ffmpeg output</b> holds the raw decoder log, the thing to paste into a bug report
+              when a camera works in its own app but not here.</li>
+            <li>Each URL the camera reports is tested for you and coloured by the result. It also
+              carries <b>Test</b>, to run that one check again, and <b>Copy</b> — the URL stripped
+              of its login, ready to paste into <b>Stream URL</b> or another player. A stream that
+              works offers <b>Use stream</b>, which writes it straight onto this camera's row in the
+              Settings panel and keeps its existing login — press <b>Save</b> there to apply it.</li>
+            <li>No live picture here does not mean the camera is unreachable: this is the page for
+              exactly that camera.</li>
+          </ul>
+        </section>
+
+        <section class="help-sec">
+          <h4>Where the ONVIF commands come from</h4>
+          <p>The browser never talks to a camera and never sees its ONVIF password: the probe goes to
+            the NVR site, and the plugin makes the ONVIF call over the LAN, so this works from a
+            phone with no route to the camera network. ONVIF has to be switched on in the camera
+            itself, and the login is the camera's Username/Password. Moving a camera is separately
+            opt-in (the <b>PTZ</b> tick), but probing does not need that tick.</p>
+        </section>
+
+        <section class="help-sec">
+          <h4>Quick answers</h4>
+          <dl class="help-dl">
+            <dt>The camera is listed as "no PTZ"</dt>
+            <dd>Tick <b>PTZ</b> on that camera's row in the Settings panel (Cameras) and press
+              <b>Save</b>. Probing and testing work without it; only the PTZ page's pad needs the
+              tick.</dd>
+
+            <dt>The camera's own app moves it, but the PTZ pad does nothing</dt>
+            <dd>Read the <b>PTZ</b> line in the <b>Probe & test</b> report. If it says no, the
+              camera offers ONVIF for streaming only — use the maker's app.</dd>
+
+            <dt>A command fails with an ONVIF or login error</dt>
+            <dd>The login is often not the one the camera's web UI uses: many cameras keep a separate
+              ONVIF user, and some firmware expects the login inside the RTSP path. If your Stream
+              URL already carries it in the path, leave Username/Password blank or make the two
+              agree.</dd>
+
+            <dt>ONVIF does not answer on any address</dt>
+            <dd>It is disabled, or it lives off port 80. If you know the port, set <b>ONVIF URL</b>
+              on that camera's row in the Settings panel (Cameras) — a full URL, or just
+              <code>host:port</code> — press <b>Save</b>, then probe again.</dd>
+
+            <dt>A URL passes in Test but the camera stays offline</dt>
+            <dd>It decodes, so the remaining suspects are the transport (TCP versus UDP) and the
+              recorder's own start-up. The latest failure is in
+              <code>logs/<camera>_rec.log</code>.</dd>
+          </dl>
+        </section>
+
+        <section class="help-sec">
+          <h4>What the setup tools never do</h4>
+          <ul>
+            <li>A probe, scan or test never changes a setting. Only <b>Save</b> writes, and only what
+              you pressed it with.</li>
+            <li>The browser never talks to a camera, and no URL is ever accepted from it: the URL
+              under test comes from the plugin's own records.</li>
+            <li>Credentials are redacted before anything is shown: a copied URL has its login masked,
+              and ffmpeg output is scrubbed. <b>Use stream</b> only fills that camera's row in the
+              Settings panel — nothing is stored until you press <b>Save</b>.</li>
+            <li>No password is stored by the tools: the camera login lives in the settings. The one
+              file a probe can add is a TLS certificate pin.</li>
+            <li>For a camera whose <b>ONVIF URL</b> is <code>https://</code>, the certificate is
+              <b>pinned on first use</b> and must stay the same; a re-flashed camera is refused, and
+              the message tells you to delete <code>config/tls_pins.json</code> to trust it again.</li>
+          </ul>
+          <p class="help-aside">There is a command-line version of the same probe,
+            <code>bin/tools/onvif-probe.py</code> — Python 3 standard library only, and it masks
+            every login it prints, so its output is safe to paste into a bug report.</p>
+        </section>
+      </div>
+      <div class="modal-foot">
+        <button class="btn primary" id="helpDone">Close</button>
+        <span class="help-foot-note">Esc, or a click outside the panel, closes this too.</span>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/common.js"></script>
+  <script>
+  "use strict";
+
+  // Same camera source as the other pages: state/cameras.json (written by the
+  // recorder) decides the list and its order. state/probe_cameras from
+  // state/access.json says which cameras the server will actually diagnose, so
+  // the page offers buttons only where they can work. The page itself is served
+  // to HFS administrators only (see the plugin's middleware).
+  let cams = [];
+  let probeCams = [];     // every camera the server will diagnose
+  let selected = null;
+  let lastSig = "";
+  // Results of the last run, kept per camera so switching cameras (or a 5s poll
+  // repaint) does not throw the answer away.
+  // streamTests: per camera-reported URL index -> { pending } | { data } | { error }, filled by
+  // the automatic pass in runDiagnose() (and refreshed by a manual Test press on one row).
+  let probeData = { cam: "", streams: null, streamsError: "", test: null, testError: "", pending: "", streamTests: {} };
+  // True while a probe or test is in flight: a repaint must not wipe the
+  // "asking the camera…" message and its eventual answer out from under it.
+  let busy = false;
+
+  const $camList = $("#camList");
+  const $content = $("#content");
+  const banner = $("#banner");
+
+  const camOf = (id) => cams.find((c) => c.id === id) || null;
+
+  /* ---------- camera picker ---------- */
+  function selectCam(id) {
+    if (!id || id === selected) return;
+    selected = id;
+    saveCam(id);                     // remember it for the other pages
+    resetProbe();
+    render();
+  }
+
+  function renderCamList() {
+    $camList.innerHTML = cams.map((c) => {
+      const can = probeCams.indexOf(c.id) >= 0;
+      return `<button class="cam-item ${c.id === selected ? "active" : ""}" data-cam="${esc(c.id)}">
+        <span class="dot ${statusMeta(c.status).cls}"></span>
+        <span class="cam-name">${esc(c.name)}</span>
+        <span class="tag ${can ? "" : "off"}">${can ? "setup" : "no URL"}</span>
+      </button>`;
+    }).join("") || `<div class="empty" style="border:0;padding:24px 12px">No cameras</div>`;
+
+    $$("#camList .cam-item").forEach((b) =>
+      b.addEventListener("click", () => selectCam(b.dataset.cam)));
+
+    // keep the mobile dropdown in step with the same list (see .cam-select)
+    const sel = $("#camSelect");
+    if (sel) {
+      sel.innerHTML = cams.length
+        ? camOptions(cams, selected, (c) => c.name + (probeCams.indexOf(c.id) >= 0 ? "" : " — no URL"))
+        : `<option value="">No cameras</option>`;
+      sel.onchange = () => selectCam(sel.value);
+    }
+  }
+
+  /* ---------- view ---------- */
+  function renderContent() {
+    const cam = camOf(selected);
+    if (!cam) {
+      $content.innerHTML = `<div class="empty">${cameraIconSVG(52)}<h3>Select a camera</h3>
+        <p>Pick a camera on the left to probe it and test its stream URL.</p></div>`;
+      return;
+    }
+    const meta = statusMeta(cam.status);
+    const can = probeCams.indexOf(cam.id) >= 0;
+
+    // Deliberately NOT a <details>: on a setup page the panel is the point, so it
+    // is always open rather than folded away behind a summary line.
+    const panel = can ? `
+      <div class="panel ptz-diag">
+        <div class="diag-actions">
+          <!-- One button: runDiagnose() does the ONVIF probe and the ffmpeg stream test in
+               sequence. They were two buttons, which made the admin know in advance which half
+               would explain the camera. -->
+          <button class="btn probe-run primary">Probe & test</button>
+        </div>
+        <div class="diag-out"></div>
+      </div>` : `
+      <div class="panel ptz-diag">
+        <p class="ptz-note">This camera has no usable address to diagnose. Give it a
+          <b>Stream URL</b> (and, if needed, an <b>ONVIF URL</b>) for this camera row in the
+          Settings panel above, then press <b>Save</b>.</p>
+      </div>`;
+
+    $content.innerHTML = `
+      <h2 class="ptz-h">${esc(cam.name)}
+        <span class="statpill ${meta.cls}"><span class="dot"></span>${esc(meta.label)}</span>
+      </h2>
+      <p class="ptz-note">Camera setup for <b>${esc(cam.name)}</b>. Run probe and test to discover
+        streams; the answer is in the HFS console file <code>logs/${esc(cam.id)}_rec.log</code> when
+        something fails.</p>
+      ${panel}`;
+
+    bindProbeActions($content);
+    renderProbe();                 // restores whatever is already known for this camera
+  }
+
+  /* ---------- connection diagnostics ---------- */
+  function resetProbe() {
+    probeData = { cam: "", streams: null, streamsError: "", test: null, testError: "", pending: "", streamTests: {} };
+  }
+
+  function bindProbeActions(root) {
+    if (!root) return;
+    $$(".probe-run", root).forEach((b) => b.addEventListener("click", runDiagnose));
+  }
+
+  async function probeRequest(params) {
+    if (!selected) throw new Error("no camera selected");
+    const q = new URLSearchParams(Object.assign({ cam: selected }, params));
+    const r = await fetch("probe?" + q.toString(), {
+      method: "POST",
+      // the marker the server expects on this endpoint, deliberately different
+      // from the PTZ one, so neither call can be replayed as the other
+      headers: { "x-hfs-nvr": "probe" },
+      cache: "no-store",
+    });
+    let j = {};
+    try { j = await r.json(); } catch (_) {}
+    if (!r.ok || j.ok === false) throw new Error(j.error || ("HTTP " + r.status));
+    return j;
+  }
+
+  // One press, both halves of the diagnosis. They are independent -- a camera can serve ONVIF
+  // and still refuse the stream, or serve no ONVIF at all -- so neither result is a precondition
+  // for the other, and the ONVIF answer is drawn the moment it arrives instead of being held
+  // back until the slower ffmpeg test has finished.
+  // The plugin derives each camera's id from its row id (or name) with this slug rule, and
+  // suffixes duplicates _1, _2 -- see cameraIds() in plugin.js. Mirrored here for one reason:
+  // the diagnostics are addressed by camera id, and the settings panel is where that camera's
+  // login lives, so the page has to be able to say WHICH row is being diagnosed.
+  function slugJs(s) {
+    return String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "") || "camera";
+  }
+
+  function camRowIndexForId(id) {
+    const seen = new Set();
+    for (let i = 0; i < camRows.length; i++) {
+      const row = camRows[i] || {};
+      if (!String(row.url || "").trim()) continue;      // a row with no URL has no id
+      const base = slugJs(row.id || row.name || "camera");
+      const uniq = seen.has(base) ? base + "_" + seen.size : base;
+      seen.add(base);
+      if (uniq === String(id)) return i;
+    }
+    return -1;
+  }
+
+
+  // "Use stream": copy a camera-reported URL onto this camera's row in the Settings panel, so
+  // the login the admin already typed is kept and only the (possibly guessed) stream address
+  // is replaced. Nothing is stored until Save is pressed, exactly like the scan's "Add to
+  // cameras" -- the setup page stays the one place a camera is written.
+  //
+  // The camera reports its own login inside these URLs -- often a built-in 'admin' account or a
+  // blank password -- and that is NOT the login the recorder will use: the recorder gets this
+  // camera's Username/Password settings. So overwrite a path-style login (user=/password=) with
+  // the settings values before saving, or the stored URL would authenticate as the camera's own
+  // default instead of as this camera's account. A URL with no path login is left as-is; its
+  // user:pass@ is added at record time by urlWithCreds(), from the same fields. This mirrors
+  // withSettingsCreds() in plugin.js, which applies the same rule when testing a stream.
+  function applySettingsCreds(url, row) {
+    const u = row && row.username ? String(row.username).trim() : "";
+    if (!u) return url;
+    const p = row && row.password != null ? String(row.password) : "";
+    return String(url)
+      .replace(/([?&_/](?:user|username|login)=)[^&_\s]*/gi, (m, k) => k + encodeURIComponent(u))
+      .replace(/([?&_/](?:password|passwd|pwd|pass)=)[^&_\s]*/gi, (m, k) => k + encodeURIComponent(p));
+  }
+
+  function useStream(i) {
+    if (!selected) { toast("Select a camera first", "error"); return; }
+    if (!camFields.length) {
+      toast("The settings are still loading — try that again in a moment", "error");
+      return;
+    }
+    const j = probeData.streams;
+    const u = j && (j.uris || [])[i];
+    if (!u || !u.uri) { toast("That stream reported no URL to use", "error"); return; }
+    const idx = camRowIndexForId(selected);
+    let row = idx >= 0 ? camRows[idx] : null;
+    let added = false;
+    if (!row) {
+      const cam = camOf(selected);
+      row = blankCamRow();
+      row.name = (cam && cam.name) || "camera";
+      camRows.push(row);
+      added = true;
+    }
+    row.url = applySettingsCreds(u.uri, row);
+    openCards.add(row);          // opened, so the admin lands on the row that changed
+    markDirty();
+    renderCameras();
+    toast((added ? "Added " : "Updated ") + camTitle(row) + " with the \""
+      + (u.name || "selected") + "\" stream — press Save to apply");
+  }
+
+  async function runDiagnose() {
+    const cam = selected;
+    if (!cam || busy) return;
+    busy = true;
+    probeData = {
+      cam, streams: null, streamsError: "", test: null, testError: "", pending: "",
+      streamTests: {},
+    };
+    renderProbe();
+    try {
+      try {
+        const j = await probeRequest({ action: "streams" });
+        if (selected === cam) probeData.streams = j;
+      } catch (e) {
+        if (selected === cam) probeData.streamsError = e.message;
+      }
+      if (selected !== cam) return;           // the user moved on while the probe ran
+      // First answer on screen before the second half starts.
+      probeData.pending = "Probe done — decoding the saved stream with ffmpeg…";
+      renderProbe();
+      try {
+        const j = await probeRequest({ action: "test", target: "config" });
+        if (selected === cam) probeData.test = { target: "config", data: j };
+      } catch (e) {
+        if (selected === cam) probeData.testError = e.message;
+      }
+      if (selected === cam) probeData.pending = "";
+      renderProbe();
+      // Then test every URL the camera reported, one at a time, colouring each row as it lands.
+      // Sequential on purpose: each test is a separate ffmpeg process against the same camera,
+      // and most cameras tolerate only one client at a time.
+      const uris = (probeData.streams && probeData.streams.uris) || [];
+      for (let i = 0; i < uris.length; i++) {
+        if (selected !== cam) return;
+        if (!uris[i] || !uris[i].uri) continue;
+        probeData.streamTests = Object.assign({}, probeData.streamTests, { [i]: { pending: true } });
+        renderProbe();
+        try {
+          const j = await probeRequest({ action: "test", target: String(i) });
+          if (selected === cam)
+            probeData.streamTests = Object.assign({}, probeData.streamTests, { [i]: { data: j } });
+        } catch (e) {
+          if (selected === cam)
+            probeData.streamTests = Object.assign({}, probeData.streamTests, { [i]: { error: e.message } });
+        }
+        renderProbe();
+      }
+    } finally {
+      busy = false;
+    }
+    renderProbe();
+  }
+
+  async function runTest(target) {
+    const cam = selected;
+    if (!cam || busy) return;
+    busy = true;
+    const isStream = String(target) !== "config";
+    // A stream row shows its own pending marker and keeps its place in the list; only the
+    // saved-URL line uses the shared "working on it" note above the ffmpeg output.
+    if (isStream) {
+      probeData = Object.assign({}, probeData, {
+        streamTests: Object.assign({}, probeData.streamTests, { [target]: { pending: true } }),
+      });
+    } else {
+      probeData = Object.assign({}, probeData, {
+        test: null, testError: "",
+        pending: "Decoding with ffmpeg — this can take a few seconds…",
+      });
+    }
+    renderProbe();
+    try {
+      const j = await probeRequest({ action: "test", target: String(target) });
+      if (selected !== cam) return;
+      if (isStream) {
+        probeData = Object.assign({}, probeData, {
+          streamTests: Object.assign({}, probeData.streamTests, { [target]: { data: j } }),
+        });
+      } else {
+        probeData = Object.assign({}, probeData,
+          { cam, test: { target, data: j }, testError: "", pending: "" });
+      }
+    } catch (e) {
+      if (selected !== cam) return;
+      if (isStream) {
+        probeData = Object.assign({}, probeData, {
+          streamTests: Object.assign({}, probeData.streamTests, { [target]: { error: e.message } }),
+        });
+      } else {
+        probeData = Object.assign({}, probeData,
+          { cam, test: null, testError: e.message, pending: "" });
+      }
+    } finally {
+      busy = false;
+    }
+    renderProbe();
+  }
+
+  function renderProbe() {
+    const host = $(".diag-out");
+    if (!host) return;
+    // The rows are wired where the block lands, because the Test and Copy buttons
+    // carry data, not ids.
+    const put = (html) => {
+      host.innerHTML = html;
+      $$(".diag-btn[data-test]", host).forEach((b) =>
+        b.addEventListener("click", () => runTest(b.dataset.test)));
+      $$(".diag-btn[data-copy]", host).forEach((b) =>
+        b.addEventListener("click", () => copyText(b.dataset.copy)));
+      $$(".diag-btn[data-use]", host).forEach((b) =>
+        b.addEventListener("click", () => useStream(Number(b.dataset.use))));
+    };
+    const cam = camOf(selected);
+    if (!cam || probeData.cam !== cam.id) { put(""); return; }
+    if (probeData.streamsError) {
+      put(`<div class="diag-line bad"><span class="diag-mark">✕</span>
+        <span class="diag-err">${esc(probeData.streamsError)}</span></div>${testHtml()}`);
+      return;
+    }
+    const j = probeData.streams;
+    if (!j) { put(testHtml()); return; }
+
+    const tried = (j.tried || []).map((t) =>
+      `<div class="diag-line ${t.ok ? "ok" : "bad"}">
+        <span class="diag-mark">${t.ok ? "✓" : "✕"}</span>
+        <code>${esc(t.url)}</code>
+        ${t.ok ? "" : `<span class="diag-err">${esc(t.error)}</span>`}
+      </div>`).join("");
+
+    if (!j.onvif) {
+      put(`<p class="ptz-note">No ONVIF answer — this camera does not expose ONVIF on any address
+        we tried, so the stream URL has to be entered by hand. The saved URL can still be tested
+        below.</p>${tried}` + testHtml());
+      return;
+    }
+
+    const ptzLine = j.ptz
+      ? `<span class="diag-ok">yes — PTZ is available</span>`
+      : `<span class="diag-err">no — this camera's ONVIF offers no PTZ service, so the
+          arrow pad on the PTZ page cannot drive it (use the camera's own app)</span>`;
+
+    const uris = (j.uris || []).map((u, i) => {
+      const label = (u.name || u.token) + (u.width ? ` · ${u.width}×${u.height}` : "");
+      if (!u.uri)
+        return `<div class="diag-line bad"><span class="diag-mark">✕</span>
+          <b>${esc(label)}</b><span class="diag-err">${esc(u.error)}</span></div>`;
+      // The URL as reported carries no login: the plugin strips it, which is what stops a MASKED
+      // password from being pasted into the config as if it were real.
+      const t = probeData.streamTests[i];
+      const passed = !!(t && t.data && t.data.passed);
+      const cls = (t && t.pending) ? "pending"
+        : (t && (t.error || (t.data && !t.data.passed))) ? "bad"
+        : passed ? "ok" : "pending";
+      const mark = (t && t.pending) ? "…" : cls === "bad" ? "✕" : passed ? "✓" : "•";
+      const stateHtml = (t && t.pending) ? `<span class="diag-hint">testing…</span>`
+        : (t && t.error) ? `<span class="diag-err">${esc(t.error)}</span>`
+        : (t && t.data && !t.data.passed)
+          ? `<span class="diag-err">failed${t.data.verdict ? " — " + esc(t.data.verdict) : ""}</span>`
+        : passed ? `<span class="diag-ok">works — ffmpeg decoded the stream</span>`
+        : `<span class="diag-hint">not tested yet</span>`;
+      return `<div class="diag-line ${cls}"><span class="diag-mark">${mark}</span>
+        <b>${esc(label)}</b>
+        <code class="diag-uri">${esc(u.uri)}</code>
+        <button class="btn diag-btn" data-test="${i}">Test</button>
+        <button class="btn diag-btn" data-copy="${esc(u.uri)}">Copy</button>
+        ${passed ? `<button class="btn diag-btn" data-use="${i}"
+          title="Set this as the stream URL on this camera's row in the settings">Use stream</button>` : ""}
+        ${stateHtml}
+      </div>`;
+    }).join("");
+
+    put(`
+      <div class="diag-kv">
+        <div><span class="diag-key">ONVIF</span><code>${esc(j.endpoint || "")}</code></div>
+        <div><span class="diag-key">Media</span><code>${esc(j.media || "none")}</code></div>
+        <div><span class="diag-key">PTZ</span>${ptzLine}</div>
+      </div>
+      ${j.profiles_error ? `<div class="diag-line bad"><span class="diag-mark">✕</span>
+        <span class="diag-err">${esc(j.profiles_error)}</span></div>` : ""}
+      ${uris ? `<div class="diag-sub">Stream URLs the camera reports</div>${uris}` : ""}
+      <details class="diag-tried"><summary>Addresses tried (${(j.tried || []).length})</summary>${tried}</details>
+      ${testHtml()}`);
+  }
+
+  function testHtml() {
+    const t = probeData.test;
+    // Whichever half is still running (see runDiagnose / runTest). Reported here rather than by
+    // replacing the panel, so the results already on screen stay on screen while the other half
+    // works.
+    if (probeData.pending)
+      return `<div class="diag-wait">${esc(probeData.pending)}</div>`;
+    if (probeData.testError)
+      return `<div class="diag-line bad"><span class="diag-mark">✕</span>
+        <span class="diag-err">${esc(probeData.testError)}</span></div>`;
+    if (!t) return "";
+    const d = t.data || {};
+    const head = d.passed
+      ? `<span class="diag-ok">works — ffmpeg decoded the stream (${esc(d.note || "")})</span>`
+      : `<span class="diag-err">failed${d.verdict ? " — " + esc(d.verdict) : ""}</span>`;
+    return `<div class="diag-line ${d.passed ? "ok" : "bad"}">
+        <span class="diag-mark">${d.passed ? "✓" : "✕"}</span>
+        <b>${t.target === "config" ? "Saved stream URL" : "Camera-reported URL"}</b> ${head}
+        <code class="diag-uri">${esc(d.tested || "")}</code>
+      </div>
+      ${d.output ? `<details class="diag-tried"><summary>ffmpeg output</summary><pre>${esc(d.output)}</pre></details>` : ""}`;
+  }
+
+  function copyText(t) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(t).then(
+        () => toast("Stream URL copied — paste it into Stream URL; the Username/Password fields supply the login"),
+        () => toast("Copy blocked by the browser — select the text instead", "error"));
+    } else {
+      toast("Copy is unavailable here — select the text instead", "error");
+    }
+  }
+
+  /* ---------- help ---------- */
+  const help = setupHelpOverlay();
+
+  /* ---------- network scan ---------- */
+  // Client half of /scan. The server owns the safety (administrator-only, private
+  // targets only, bounded work); this only splits the sweep into batches so the
+  // progress bar moves and no single request runs long.
+  let scanRunning = false;
+  let scanAbort = false;
+  const scanResults = new Map();   // ip -> { ip, open:[...], onvif, stream_url, ... }
+
+  async function scanRequest(params) {
+    const q = new URLSearchParams(params);
+    const r = await fetch("scan?" + q.toString(), {
+      method: "POST",
+      // its own marker, so a scan call cannot be replayed as a probe or a PTZ move
+      headers: { "x-hfs-nvr": "scan" },
+      cache: "no-store",
+    });
+    let j = {};
+    try { j = await r.json(); } catch (_) {}
+    if (!r.ok || j.ok === false) throw new Error(j.error || ("HTTP " + r.status));
+    return j;
+  }
+
+  // Expand what the admin typed into a list of addresses. A /24 is the most the
+  // server will accept, so anything wider is refused here with a clear message
+  // rather than failing later.
+  function expandTarget(text) {
+    const t = String(text || "").trim();
+    if (!t) throw new Error("enter a subnet or an address");
+    let m;
+    if ((m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(t))) {
+      const o = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+      const prefix = Number(m[5]);
+      if (o.some(n => n > 255) || prefix < 24 || prefix > 32)
+        throw new Error("scan at most a /24 (e.g. 192.168.1.0/24)");
+      const start = ((o[0] << 24) | (o[1] << 16) | (o[2] << 8) | o[3]) >>> 0;
+      const count = Math.pow(2, 32 - prefix);
+      const out = [];
+      for (let i = 0; i < count && out.length < 254; i++) {
+        const n = (start + i) >>> 0;
+        out.push([(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join("."));
+      }
+      return out;
+    }
+    if ((m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})-(\d{1,3})$/.exec(t))) {
+      const head = [Number(m[1]), Number(m[2]), Number(m[3])];
+      const from = Number(m[4]), to = Number(m[5]);
+      if (head.some(n => n > 255) || from > 255 || to > 255 || to < from)
+        throw new Error("use a range like 192.168.1.10-40");
+      const out = [];
+      for (let i = from; i <= to && out.length < 254; i++) out.push(head.join(".") + "." + i);
+      return out;
+    }
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(t)) return [t];
+    throw new Error("use an address, a range (192.168.1.10-40) or a /24");
+  }
+
+  function setScanProgress(frac, text) {
+    const wrap = $("#scanProgress");
+    const bar = $("#scanBar");
+    const st = $("#scanStatus");
+    if (wrap) wrap.hidden = false;
+    if (bar) bar.style.width = Math.round(Math.max(0, Math.min(1, frac || 0)) * 100) + "%";
+    if (st && text != null) st.textContent = text;
+  }
+
+  const ipKey = (ip) => String(ip).split(".")
+    .reduce((n, p) => n * 256 + (Number(p) || 0), 0);
+
+  // Is this address already in the camera list? A scan reports an address, not an
+  // identity, so the match is on the address appearing anywhere in a row: its URL, its
+  // ONVIF URL or its name. Shared by renderScan, which leaves the Add button off a
+  // camera that is already configured, and addCameraFromScan, which re-checks because
+  // the list can change between the rows being drawn and the button being pressed.
+  function cameraHasAddress(ip) {
+    const needle = String(ip || "");
+    if (!needle) return false;
+    return camRows.some((row) =>
+      ((row.url || "") + " " + (row.onvifUrl || "") + " " + (row.name || "")).includes(needle));
+  }
+
+  function renderScan() {
+    const host = $("#scanOut");
+    if (!host) return;
+    const rows = Array.from(scanResults.values()).sort((a, b) => ipKey(a.ip) - ipKey(b.ip));
+    if (!rows.length) { host.innerHTML = ""; return; }
+    host.innerHTML = rows.map((r) => {
+      const ports = (r.open || []).map((o) =>
+        `${esc(o.label)} <b>${o.port}</b>${o.onvif ? " · ONVIF" : ""}`
+        + (o.banner ? ` <span class="scan-hint">${esc(o.banner)}</span>` : "")
+      ).join("<br>");
+      const name = r.discovery && r.discovery.name
+        ? `<span class="scan-tag">${esc(r.discovery.name)}</span>` : "";
+      const acts = [];
+      if (r.stream_url)
+        acts.push(`<button class="btn" data-copy="${esc(r.stream_url)}">Copy Stream URL</button>`);
+      if (r.web_url)
+        acts.push(`<button class="btn" data-copy="${esc(r.web_url)}">Copy web URL</button>`);
+      acts.push(`<button class="btn" data-copy="${esc(r.ip)}">Copy IP</button>`);
+      // The one action here that is not a copy: it puts a row into the camera list above.
+      // The button carries only the IP; everything else is read back from scanResults
+      // when it is clicked, so no result data has to be escaped into an attribute.
+      // Nothing to add when the address is already configured, so the button is not
+      // drawn at all -- a disabled or refusing button would only invite the click. A
+      // quiet tag takes its place, so the absence reads as a reason and not as a bug.
+      if (cameraHasAddress(r.ip))
+        acts.push(`<span class="scan-tag">in cameras</span>`);
+      else
+        acts.push(`<button class="btn primary" data-add-cam="${esc(r.ip)}">Add to cameras</button>`);
+      return `<div class="scan-row">
+        <span class="scan-ip">${esc(r.ip)}</span>${name}
+        ${r.onvif ? `<span class="scan-tag">ONVIF</span>` : ""}
+        <span class="scan-ports">${ports || "answered ONVIF"}</span>
+        <span>${acts.join(" ")}</span>
+      </div>`;
+    }).join("");
+    $$("#scanOut .btn[data-copy]").forEach((b) =>
+      b.addEventListener("click", () => copyText(b.dataset.copy)));
+    $$("#scanOut .btn[data-add-cam]").forEach((b) =>
+      b.addEventListener("click", () => addCameraFromScan(b.dataset.addCam)));
+  }
+
+  // Turn a scan result into a camera row for the admin to finish. The scan itself still
+  // only reports: this fills the form and nothing is stored until Save is
+  // pressed, so the camera list stays the one place a camera is created and a scan can
+  // never add one behind the admin's back.
+  function addCameraFromScan(ip) {
+    if (!camFields.length) {
+      toast("The settings are still loading — try that again in a moment", "error");
+      return;
+    }
+    const r = scanResults.get(ip);
+    if (!r) return;
+    // Guarded here as well, even though the button is not drawn for a known address:
+    // this is the side that writes to the form, and the camera list can change between
+    // the scan rows being rendered and the button being pressed.
+    if (cameraHasAddress(ip)) { toast(ip + " is already in the camera list"); return; }
+
+    const row = blankCamRow();
+    row.name = (r.discovery && r.discovery.name) || ip;
+    // The plugin only sets stream_url when an RTSP port answered, so this is empty
+    // rather than wrong when a camera keeps RTSP somewhere unusual. Left empty, the
+    // admin can Probe for the real one instead of fixing a guess.
+    row.url = r.stream_url || "";
+    // An ONVIF answer off port 80 is exactly what the plugin's own port sweep exists
+    // for, so record the port and nobody has to remember it.
+    const onvifPort = (r.open || []).filter((o) => o.onvif).map((o) => o.port)
+      .find((p) => p !== 80);
+    if (onvifPort) row.onvifUrl = ip + ":" + onvifPort;
+    // A camera that answered discovery but not the sweep has no open port to report, so it
+    // gets the endpoint it advertised over the multicast reply -- the only address we hold for
+    // it, and exactly what the ONVIF URL field accepts.
+    else if (r.discovery && r.discovery.endpoint) row.onvifUrl = r.discovery.endpoint;
+    camRows.push(row);
+    openCards.add(row);          // opened, so the admin lands straight on the fields to fill in
+    renderCameras();
+    // Redraw the scan rows: this address is configured now, so its Add button has to go.
+    renderScan();
+    markDirty();
+    // The camera list is above the scan results, so scroll to what was just added and
+    // mark it briefly; without that the click looks like it did nothing.
+    const card = $$("#camEditor .cam-card").pop();
+    if (card) {
+      card.classList.add("flash");
+      try { card.scrollIntoView({ block: "center", behavior: "smooth" }); }
+      catch (_) { card.scrollIntoView(); }
+      setTimeout(() => card.classList.remove("flash"), 1800);
+    }
+    toast("Added " + row.name + (row.url ? "" : " (no stream URL found — set one or use Probe)")
+      + " — fill in the login, then press Save");
+  }
+
+  async function runScan() {
+    if (scanRunning) return;
+    let targets;
+    try { targets = expandTarget($("#scanTarget").value); }
+    catch (e) { toast("Scan: " + e.message, "error"); return; }
+    const set = $("#scanSet") ? $("#scanSet").value : "common";
+    scanRunning = true;
+    scanAbort = false;
+    scanResults.clear();
+    const go = $("#scanGo"), stop = $("#scanStop");
+    if (go) go.disabled = true;
+    if (stop) stop.hidden = false;
+    renderScan();
+    // Phase 1: ONVIF discovery. It costs one multicast probe and a few seconds, and it is the
+    // only half that finds a camera whose services sit on a port no sweep would guess. Its
+    // results are drawn before the slower sweep starts, so even a scan that finds nothing else
+    // has already shown what it heard.
+    let heard = 0, heardError = "";
+    setScanProgress(0, "Asking the LAN over ONVIF (WS-Discovery)…");
+    try {
+      const d = await discoveryPhase();
+      heard = d.count;
+      heardError = d.error;
+    } catch (e) { heardError = e.message; }
+    // Neither outcome stops the scan: the sweep below IS the fallback, and is exactly what a
+    // network that blocks multicast needs.
+    if (heardError) toast("ONVIF discovery: " + heardError, "error");
+    const BATCH = 48;                 // the server accepts up to 64
+    let checked = 0;
+    setScanProgress(0, `Scanning ${targets.length} addresses…`);
+    try {
+      for (let i = 0; i < targets.length; i += BATCH) {
+        if (scanAbort) break;
+        const batch = targets.slice(i, i + BATCH);
+        const j = await scanRequest({ action: "ports", set, hosts: batch.join(",") });
+        for (const r of (j.results || [])) scanResults.set(r.ip, r);
+        checked = Math.min(targets.length, i + BATCH);
+        setScanProgress(checked / targets.length,
+          `${checked} of ${targets.length} checked · ${scanResults.size} device(s) found`);
+        renderScan();
+      }
+      setScanProgress(1, scanAbort
+        ? `Stopped after ${checked} of ${targets.length}.`
+        : (scanResults.size
+            ? `${scanResults.size} device(s) found`
+              + (heard
+                  ? ` — ${heard} of them answered ONVIF discovery.`
+                  : " — discovery heard nothing (multicast may not reach the cameras here).")
+              + " Use Add to cameras on a result, or Probe to confirm a URL."
+            : "Nothing answered on those ports, and discovery found no cameras."));
+    } catch (e) {
+      setScanProgress(0, "");
+      toast("Scan failed: " + e.message, "error");
+    } finally {
+      scanRunning = false;
+      if (go) go.disabled = false;
+      if (stop) stop.hidden = true;
+    }
+  }
+
+  // Phase one of a scan: ask the LAN over ONVIF who is there, and merge the answers into the
+  // same map the sweep fills. This deliberately does not touch scanRunning or the buttons --
+  // runScan owns the whole operation, so one press of Scan covers both ways of finding a
+  // camera and the two can never run against each other. Returns how many answered, and the
+  // server's own complaint when multicast is unavailable (which is not fatal: the sweep follows).
+  async function discoveryPhase() {
+    const j = await scanRequest({ action: "discovery" });
+    for (const d of (j.found || [])) {
+      const prev = scanResults.get(d.ip) || { ip: d.ip, open: [] };
+      prev.discovery = d;
+      scanResults.set(d.ip, prev);
+    }
+    renderScan();
+    return { count: (j.found || []).length, error: j.error || "" };
+  }
+
+  // The scan is rendered INSIDE the Cameras section (see scanHtml below), which means its markup
+  // is rebuilt every time the settings form is redrawn -- and a save redraws it. So the controls
+  // are wired by bindScan() on every render rather than once at boot, and the subnet the admin
+  // typed is kept here, because the input that held it is a fresh element after each redraw.
+  let scanTargetValue = "";
+  let scanSuggested = false;
+
+  function scanHtml() {
+    return `<div class="scan-inline">
+      <div class="set-group-h">Find cameras on the network</div>
+      <div class="scan-controls">
+        <input type="text" id="scanTarget" autocomplete="off" spellcheck="false"
+               placeholder="192.168.1.0/24, 192.168.1.10, or 192.168.1.10-40"
+               aria-label="Subnet or address to scan">
+        <select id="scanSet" aria-label="Which ports to check">
+          <option value="common">Common camera ports</option>
+          <option value="extended">Extended port set</option>
+        </select>
+        <!-- One button: runScan does ONVIF discovery and the subnet sweep itself. They were
+             separate buttons, which made the admin choose between two halves of the same
+             question. -->
+        <button class="btn primary" id="scanGo" type="button">Scan</button>
+        <button class="btn ghost" id="scanStop" type="button" hidden>Stop</button>
+        <!-- The other way to add a camera, beside the scan because the two answer the same
+             question -- let the network tell you, or type the address in yourself. The handler
+             for it lives with the camera list (see onSettingsClick). -->
+        <button class="btn" id="camAddRow" type="button"
+                title="Add an empty camera row to fill in yourself">Manual</button>
+      </div>
+      <div class="scan-progress" id="scanProgress" hidden>
+        <div class="scan-bar"><span id="scanBar"></span></div>
+        <p class="ptz-note" id="scanStatus"></p>
+      </div>
+      <div class="scan-out" id="scanOut"></div>
+    </div>`;
+  }
+
+  function bindScan() {
+    const go = $("#scanGo"), stop = $("#scanStop"), tgt = $("#scanTarget");
+    if (!tgt) return;                        // the settings form is not up (yet)
+    if (scanTargetValue) tgt.value = scanTargetValue;
+    if (go) go.addEventListener("click", runScan);
+    if (stop) stop.addEventListener("click", () => { scanAbort = true; });
+    tgt.addEventListener("input", () => { scanTargetValue = tgt.value; });
+    tgt.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); runScan(); }
+    });
+    if (scanSuggested) return;
+    scanSuggested = true;
+    // Fill the field with this host's own subnet, once. The input is re-queried in the handler
+    // because a redraw may have replaced it while this request was in flight.
+    scanRequest({ action: "suggest" }).then((j) => {
+      const el = $("#scanTarget");
+      if (el && !el.value && j.subnets && j.subnets.length) {
+        scanTargetValue = j.subnets[0];
+        el.value = scanTargetValue;
+      }
+    }).catch(() => { /* leave it empty: the admin can type a subnet */ });
+  }
+
+  /* ---------- render ---------- */
+  function render() {
+    renderCamList();
+    renderContent();
+  }
+
+  function updatePill() {
+    const n = cams.length;
+    $("#camPill").innerHTML =
+      `<span class="dot ${n ? "st-online" : "st-idle"}"></span><span class="n">${n}</span> camera${n === 1 ? "" : "s"}`;
+  }
+
+  /* ---------- polling ---------- */
+  async function tick() {
+    try {
+      const [st, acc] = await Promise.all([
+        fetchJSON("state/cameras.json"),
+        fetchJSON("state/access.json").catch(() => null),
+      ]);
+      banner.innerHTML = "";
+      if (st && st.title) {
+        document.title = st.title + " · Camera setup";
+        const b = $("#brandTitle");
+        if (b) b.textContent = st.title;
+      }
+      cams = (st && st.cameras) || [];
+      probeCams = (acc && Array.isArray(acc.probe_cameras)) ? acc.probe_cameras : [];
+      applyCaps(acc);   // hides the Setup tab for accounts that may not open it
+
+      if (!selected || !camOf(selected)) {
+        const want = new URLSearchParams(location.search).get("cam");
+        const keep = savedCam();
+        const pick = (want && camOf(want)) ? want
+          : (keep && camOf(keep)) ? keep
+          : (cams[0] && cams[0].id) || null;
+        if (pick !== selected) {
+          selected = pick;
+          saveCam(pick);
+          resetProbe();
+        }
+      }
+
+      const sig = cams.map((c) =>
+        `${c.id}:${c.status}:${c.snap ? 1 : 0}`).join("|") + "#" + probeCams.join(",");
+      // Never rebuild the view while a probe or test is in flight: the
+      // replacement would swallow the answer the user is waiting for. The next
+      // tick catches up either way.
+      if (sig !== lastSig && !busy && !help.isOpen()) {
+        lastSig = sig; render();
+      } else if (sig !== lastSig) {
+        lastSig = sig;
+      }
+      updatePill();
+    } catch (e) {
+      lastSig = "";
+      banner.innerHTML = `<div class="banner">⚠ Cannot read the camera state (${esc(e.message)}).
+        Start the recorder; it writes <b>state/cameras.json</b> automatically.</div>`;
+    }
+  }
+
+  /* ---------- settings ---------- */
+  // The single place this plugin is configured. The HFS admin form hides every
+  // value field (see the plugin's exports.config comment), so this panel replaces
+  // Admin -> Plugins -> hfs-nvr. It draws itself from the schema the server sends
+  // (config?action=get), so a setting added to plugin.js shows up here with no
+  // change to this file, and it saves through the plugin's own /config endpoint,
+  // which writes with HFS's api.setConfig - the identical path the admin panel
+  // took. The page and the endpoint are administrator-only, enforced server-side.
+  //
+  // Camera credentials ARE part of what is edited here, so they are visible in this
+  // page - the same values the HFS admin form holds. Nothing here talks to a
+  // camera; /probe remains the tool that does.
+  let setSchema = null;     // { order: [...], fields: {...} }
+  let setValues = {};       // the values the server last reported
+  let setAccounts = [];
+  let camFields = [];
+  let camRows = [];         // working copy of the camera list
+  // Camera rows the admin has opened for editing, kept against the row object itself
+  // (not its index) so moving a row up or down, or a repaint, never folds it shut.
+  let openCards = new Set();
+  let setDirty = false;
+  // Chosen accounts per audience setting, keyed by setting name. Kept here rather
+  // than only in the DOM because adding or removing one redraws the control.
+  let userPicks = {};
+
+  // How the fields read as groups. Anything in the schema that is not named here
+  // still renders, in a trailing "Other" group, so a new setting can never be
+  // silently invisible just because this list was not updated.
+  const SET_GROUPS = [
+    ["Recorder & storage", ["recorderEnabled", "basePath", "timezone", "storagePick",
+      "storageDir", "retention_days", "clipMinutes", "liveSnapFps", "userPanelLink"]],
+    ["Live & recordings — who can open them", ["liveAccess", "liveUsers", "recAccess", "recUsers"]],
+    ["PTZ & deletes — who can change things", ["ptzAccess", "ptzUsers", "delAccess", "delUsers"]],
+    ["Streaming", ["rtsp_transport", "rtspTimeout", "stallTimeout", "audioMode"]],
+    ["Recording quality", ["recordEncode", "recordCrf", "recordPreset", "recordFps"]],
+    // Named "ffmpeg binary" rather than "ffmpeg": the first field in it is labelled
+    // "ffmpeg" (the schema's own label, shared with the HFS admin form), so a group
+    // heading of the same word read as a repeat of the field, exactly like "Cameras"
+    // did below.
+    ["ffmpeg binary", ["ffmpeg", "ffmpegAutoInstall"]],
+    ["Cameras", ["cameras"]],
+  ];
+
+  // Which fields are hidden until another setting says otherwise. The plugin's
+  // schema expresses these as showIf() functions, which cannot cross to the browser
+  // as data, so the conditions are mirrored here - the same ones the HFS admin form
+  // applied. A setting with no entry is always shown, so a new one is visible rather
+  // than invisibly missing.
+  const SET_SHOW_IF = {
+    liveUsers: () => currentSetting("liveAccess") === "users",
+    recUsers: () => currentSetting("recAccess") === "users",
+    ptzUsers: () => currentSetting("ptzAccess") === "users",
+    delUsers: () => currentSetting("delAccess") === "users",
+    recordCrf: () => currentSetting("recordEncode") !== "off",
+    recordPreset: () => currentSetting("recordEncode") !== "off",
+    recordFps: () => currentSetting("recordEncode") !== "off",
+  };
+
+  function fieldVisible(key) {
+    const cond = SET_SHOW_IF[key];
+    return !cond || !!cond();
+  }
+
+  // The live value of one field: from the DOM when it is on screen, so a change
+  // reacts at once, and otherwise from the values the server reported. Both are
+  // needed, because the first render happens before any of the inputs exist.
+  function currentSetting(key) {
+    const f = setSchema && setSchema.fields[key];
+    if (!f) return undefined;
+    const el = $("#set-" + key);
+    if (!el) return setValues[key];
+    if (f.type === "boolean") return !!el.checked;
+    if (f.type === "number") {
+      const raw = String(el.value).trim();
+      const n = Number(raw);
+      return raw === "" ? "" : (Number.isFinite(n) ? n : raw);
+    }
+    return el.value;
+  }
+
+  // Show or hide the conditional fields in place. Toggling an attribute rather than
+  // re-rendering keeps the caret, the scroll position and the camera list untouched.
+  function applyConditions() {
+    const host = $("#settingsForm");
+    if (!host) return;
+    for (const key of Object.keys(SET_SHOW_IF)) {
+      const el = host.querySelector('[data-key="' + key + '"]');
+      if (!el) continue;
+      if (fieldVisible(key)) el.removeAttribute("hidden");
+      else el.setAttribute("hidden", "");
+    }
+  }
+
+  async function configRequest(action, body) {
+    const r = await fetch("config?action=" + encodeURIComponent(action), {
+      method: "POST",
+      // the marker the server expects on this endpoint, its own, so a settings call
+      // cannot be replayed as a probe, a scan or a PTZ move
+      headers: { "x-hfs-nvr": "config", "content-type": "application/json" },
+      body: JSON.stringify(body || {}),
+      cache: "no-store",
+    });
+    let j = {};
+    try { j = await r.json(); } catch (_) {}
+    if (!r.ok || j.ok === false) throw new Error(j.error || ("HTTP " + r.status));
+    return j;
+  }
+
+  function setMsg(text, cls) {
+    const el = $("#settingsMsg");
+    if (!el) return;
+    el.textContent = text || "";
+    el.className = cls || "";
+  }
+  function setStateText(text) {
+    const el = $("#settingsState");
+    if (el) el.textContent = text || "";
+  }
+  function markDirty() {
+    if (setDirty) return;
+    setDirty = true;
+    setMsg("unsaved changes", "dirty");
+  }
+
+  function camField(key) { return camFields.find((f) => f.k === key) || null; }
+  function camTitle(row) { return row.name || row.url || "new camera"; }
+
+  // A new camera, from the schema's own defaults (enabled/live/record on, PTZ and
+  // the inverts off), so a fresh row behaves like a fresh row in the admin panel.
+  function blankCamRow() {
+    const r = {};
+    for (const f of camFields) {
+      if (f.defaultValue !== undefined) r[f.k] = f.defaultValue;
+      else r[f.k] = f.type === "boolean" ? false : "";
+    }
+    return r;
+  }
+
+  async function loadSettings() {
+    try {
+      const j = await configRequest("get");
+      setSchema = j;
+      setValues = j.values || {};
+      setAccounts = j.accounts || [];
+      userPicks = {};          // rebuilt from the values that just arrived
+      camFields = (j.fields && j.fields.cameras && j.fields.cameras.fields) || [];
+      camRows = Array.isArray(setValues.cameras)
+        ? setValues.cameras.map((r) => Object.assign(blankCamRow(), r)) : [];
+      openCards = new Set();     // a fresh load starts with every camera folded
+      setDirty = false;
+      renderSettings();
+      // The stored camera list is what decides which scan results already exist, so the
+      // scan rows are redrawn against it (a no-op while no scan has run).
+      renderScan();
+      setMsg("");
+      setStateText("loaded " + clockText());
+    } catch (e) {
+      const host = $("#settingsForm");
+      if (host) host.innerHTML =
+        `<p class="ptz-note">Settings could not be loaded: ${esc(e.message)}</p>`;
+      setMsg("could not load settings: " + e.message, "error");
+      setStateText("");
+    }
+  }
+
+  function renderSettings() {
+    const host = $("#settingsForm");
+    if (!host || !setSchema) return;
+    const keys = setSchema.order || [];
+    const placed = new Set();
+    const groups = SET_GROUPS.map(([title, ks]) => [title, ks.filter((k) => keys.includes(k))])
+      .filter(([, ks]) => ks.length);
+    for (const [, ks] of groups) for (const k of ks) placed.add(k);
+    const rest = keys.filter((k) => !placed.has(k));
+    if (rest.length) groups.push(["Other", rest]);
+    host.innerHTML = groups.map(([title, ks]) =>
+      `<div class="set-group"><div class="set-group-h">${esc(title)}</div>
+        <div class="set-grid">${ks.map(renderSettingField).join("")}</div></div>`).join("");
+    renderCameras();
+    applyConditions();   // a switch or dropdown decides which conditional fields show
+    // The scan markup is part of the cameras field, so it arrived with the rest of the form:
+    // re-attach its controls, then repaint the results it already has (scanResults survives).
+    bindScan();
+    renderScan();
+  }
+
+  function renderSettingField(key) {
+    const f = (setSchema.fields || {})[key];
+    if (!f) return "";
+    const help = f.helperText ? `<p class="set-help">${esc(f.helperText)}</p>` : "";
+    const label = `<label class="fl" for="set-${key}">${esc(f.label)}</label>`;
+    const v = setValues[key];
+    // data-key is what applyConditions() finds the field by. The initial hidden state
+    // is resolved here too, so a conditional field never flashes before its switch.
+    const dk = ` data-key="${key}"${fieldVisible(key) ? "" : " hidden"}`;
+
+    // No heading of its own: the group heading above it (see SET_GROUPS, where the
+    // cameras field is listed under "Cameras") already carries this field's own
+    // label, so printing the label here as well showed the word twice.
+    if (f.type === "array")
+      return `<div class="set-field wide"${dk}>
+        <div class="cam-list" id="camEditor"></div>
+        ${help}
+        ${scanHtml()}</div>`;
+
+    if (f.type === "boolean")
+      return `<div class="set-field"${dk}><label class="set-check">
+        <input type="checkbox" id="set-${key}"${v === true ? " checked" : ""}>
+        <span>${esc(f.label)}</span></label>${help}</div>`;
+
+    if (f.type === "select") {
+      const cur = v == null ? "" : String(v);
+      let seen = false;
+      let opts = "";
+      for (const [text, val] of Object.entries(f.options || {})) {
+        const value = String(val);
+        const sel = value === cur ? " selected" : "";
+        if (sel) seen = true;
+        opts += `<option value="${esc(value)}"${sel}>${esc(text)}</option>`;
+      }
+      // A value that is not in the list right now (a disk that is not mounted, a
+      // zone this host cannot resolve) keeps an option of its own, so merely
+      // pressing Save can never silently change it.
+      if (!seen && cur)
+        opts = `<option value="${esc(cur)}" selected>${esc(cur)} (not detected now)</option>` + opts;
+      return `<div class="set-field"${dk}>${label}<select id="set-${key}">${opts}</select>${help}</div>`;
+    }
+
+    if (f.type === "username") return renderUserPicker(key, f, help, label, dk);
+
+    if (f.type === "number")
+      return `<div class="set-field"${dk}>${label}
+        <input type="number" id="set-${key}" value="${esc(v == null ? "" : v)}" step="any"${
+          f.min != null ? ` min="${esc(f.min)}"` : ""}${f.max != null ? ` max="${esc(f.max)}"` : ""}>${help}</div>`;
+
+    return `<div class="set-field"${dk}>${label}
+      <input type="text" id="set-${key}" value="${esc(v == null ? "" : v)}"
+        autocomplete="off" spellcheck="false">${help}</div>`;
+  }
+
+  // The account/group picker for "Selected accounts". The accounts already chosen are
+  // drawn as removable tags and the rest wait in a dropdown, so a site with hundreds
+  // of accounts costs one row instead of a wall of checkboxes. A stored name that no
+  // longer exists stays as a tag (marked), so opening the page and saving cannot
+  // silently drop a grant for an account that was since renamed or deleted.
+  function pickSet(key) {
+    if (!userPicks[key]) userPicks[key] = new Set((setValues[key] || []).map(String));
+    return userPicks[key];
+  }
+
+  function accountMark(name) {
+    const a = setAccounts.find((x) => x.name === name);
+    if (!a) return " — missing";
+    return a.isGroup ? " — group" : a.admin ? " — admin" : "";
+  }
+
+  function chipsHtml(key) {
+    const chosen = Array.from(pickSet(key));
+    if (!chosen.length)
+      return `<span class="ptz-note">No accounts selected — the administrator only.</span>`;
+    return chosen.map((n) => {
+      const known = setAccounts.some((a) => a.name === n);
+      return `<span class="picker-chip${known ? "" : " gone"}">${esc(n)}${esc(accountMark(n))}`
+        + `<button type="button" class="picker-x" data-remove-user="${esc(key)}"`
+        + ` data-name="${esc(n)}" aria-label="Remove ${esc(n)}">×</button></span>`;
+    }).join("");
+  }
+
+  // Only accounts that are NOT already chosen, so the dropdown can never add the same
+  // name twice; groups first, because a grant is usually to a group. The filter
+  // narrows it, since scrolling a few hundred names is its own kind of slow.
+  function pickerOptions(key, filter) {
+    const chosen = pickSet(key);
+    const needle = String(filter || "").trim().toLowerCase();
+    const free = setAccounts.filter((a) => !chosen.has(a.name)
+      && (!needle || a.name.toLowerCase().includes(needle)));
+    const html = [`<option value="">Add account…</option>`];
+    if (!free.length) {
+      html.push(`<option disabled>No accounts to add</option>`);
+      return html.join("");
+    }
+    const opt = (a) => `<option value="${esc(a.name)}">${esc(a.name)}`
+      + `${esc(a.isGroup ? " (group)" : a.admin ? " (admin)" : "")}</option>`;
+    const groups = free.filter((a) => a.isGroup);
+    const users = free.filter((a) => !a.isGroup);
+    if (groups.length) html.push(`<optgroup label="Groups">${groups.map(opt).join("")}</optgroup>`);
+    if (users.length) html.push(`<optgroup label="Accounts">${users.map(opt).join("")}</optgroup>`);
+    return html.join("");
+  }
+
+  function renderUserPicker(key, f, help, label, dk) {
+    return `<div class="set-field wide"${dk}>${label}
+      <div class="picker" data-user="${esc(key)}">
+        <div class="picker-chips">${chipsHtml(key)}</div>
+        <div class="picker-add">
+          <select class="picker-select" aria-label="Add an account">${pickerOptions(key, "")}</select>
+          <input type="text" class="picker-filter" placeholder="Filter accounts…"
+            autocomplete="off" spellcheck="false" aria-label="Filter the account list">
+        </div>
+      </div>${help}</div>`;
+  }
+
+  // Redraw one picker after a change: its tags and its dropdown, nothing else, so the
+  // rest of the form (focus, scroll position, camera rows) is left exactly as it was.
+  function refreshPicker(key) {
+    const box = $('#settingsForm .picker[data-user="' + key + '"]');
+    if (!box) return;
+    const chips = box.querySelector(".picker-chips");
+    if (chips) chips.innerHTML = chipsHtml(key);
+    const sel = box.querySelector(".picker-select");
+    if (sel) sel.innerHTML = pickerOptions(key, "");
+    const filter = box.querySelector(".picker-filter");
+    if (filter) filter.value = "";
+  }
+
+  function pickerKeyOf(el) {
+    const box = el.closest ? el.closest(".picker") : null;
+    return box ? box.dataset.user : "";
+  }
+
+  // Picking from the dropdown adds the account; the dropdown then loses that option,
+  // so the same name cannot be added twice.
+  function onPickerChange(e) {
+    const t = e.target;
+    if (!t.classList || !t.classList.contains("picker-select")) return;
+    const key = pickerKeyOf(t);
+    const name = t.value;
+    if (!key || !name) return;
+    pickSet(key).add(name);
+    refreshPicker(key);
+  }
+
+  // The filter only narrows the dropdown's options; it never selects anything.
+  function onPickerFilter(e) {
+    const t = e.target;
+    if (!t.classList || !t.classList.contains("picker-filter")) return;
+    const key = pickerKeyOf(t);
+    if (!key) return;
+    const sel = t.parentElement && t.parentElement.querySelector(".picker-select");
+    if (sel) sel.innerHTML = pickerOptions(key, t.value);
+  }
+
+  function camFieldHtml(f, row, i) {
+    const v = row[f.k] == null ? "" : row[f.k];
+    const help = f.helperText ? `<p class="set-help">${esc(f.helperText)}</p>` : "";
+    // A tick box is wrapped so its short description (from the schema's
+    // helperText) can sit under it: On/Hide/Live/Record/PTZ look alike but mean
+    // different things, and this line is what tells them apart.
+    if (f.type === "boolean")
+      return `<div class="set-field cam-flag"><label class="set-check sm"><input type="checkbox" data-row="${i}" data-k="${esc(f.k)}"${
+        v === true ? " checked" : ""}><span>${esc(f.label)}</span></label>${help}</div>`;
+    const pw = f.inputProps && f.inputProps.type === "password";
+    if (pw)
+      // The stored password is already part of this page, so the button only unmasks it. Its
+      // label says what pressing it does next, not what the field is now.
+      return `<div class="set-field"><label class="fl">${esc(f.label)}</label>
+        <span class="pw-row">
+          <input type="password" data-row="${i}" data-k="${esc(f.k)}" value="${esc(v)}"
+            autocomplete="off" spellcheck="false">
+          <button class="btn reveal-btn" type="button" data-reveal="${i}"
+            title="Show or hide this stored password">Show</button>
+        </span>${help}</div>`;
+    const type = f.type === "number" ? "number" : "text";
+    return `<div class="set-field"><label class="fl">${esc(f.label)}</label>
+      <input type="${type}" data-row="${i}" data-k="${esc(f.k)}" value="${esc(v)}"
+        autocomplete="off" spellcheck="false">${help}</div>`;
+  }
+
+  function renderCameras() {
+    const host = $("#camEditor");
+    if (!host) return;
+    if (!camRows.length) {
+      host.innerHTML = `<p class="ptz-note">No cameras yet. Add one and give it its stream URL.</p>`;
+      return;
+    }
+    // Each camera is a folded card: the heading carries the camera's name and a
+    // disclosure button, and the fields appear only once it is opened. This is what keeps
+    // a long camera list from pushing the rest of the settings off the page. The move and
+    // remove buttons sit in the heading, visible whether the card is open or closed, so
+    // reordering a list of many cameras never means opening them one at a time. Open state
+    // lives on the row object (see openCards), so a reorder does not fold a card shut.
+    host.innerHTML = camRows.map((row, i) => {
+      const open = openCards.has(row);
+      return `<div class="cam-card${open ? " open" : ""}">
+      <div class="cam-card-h">
+        <button class="cam-toggle" type="button" data-cam-toggle="${i}"
+                aria-expanded="${open ? "true" : "false"}"
+                title="${open ? "Hide this camera's settings" : "Show this camera's settings"}">
+          <span class="cam-chev" aria-hidden="true">▶</span>
+          <span class="cam-card-n">#${i + 1} ${esc(camTitle(row))}</span>
+          <span class="cam-toggle-lbl">${open ? "Hide" : "Edit"}</span>
+        </button>
+        <span class="cam-card-btns">
+          <button class="btn" data-cam-up="${i}" type="button" title="Move up"${i === 0 ? " disabled" : ""}>↑</button>
+          <button class="btn" data-cam-down="${i}" type="button" title="Move down"${
+            i === camRows.length - 1 ? " disabled" : ""}>↓</button>
+          <button class="btn" data-cam-del="${i}" type="button">Remove</button>
+        </span>
+      </div>
+      <div class="cam-card-body"${open ? "" : " hidden"}>
+        <div class="set-grid">${camFields.map((f) => camFieldHtml(f, row, i)).join("")}</div>
+      </div>
+    </div>`;
+    }).join("");
+  }
+
+  // One delegated listener for every camera input, so a repaint never has to
+  // re-bind anything. The card's heading follows the name as it is typed, which is
+  // what makes a long list navigable.
+  function onCamEdit(e) {
+    const t = e.target;
+    if (!t || !t.dataset) return;
+    const i = Number(t.dataset.row);
+    const k = t.dataset.k;
+    if (!k || !Number.isInteger(i) || !camRows[i]) return;
+    const f = camField(k);
+    camRows[i][k] = f && f.type === "boolean" ? !!t.checked : t.value;
+    const card = t.closest ? t.closest(".cam-card") : null;
+    const nameEl = card && card.querySelector(".cam-card-n");
+    if (nameEl) nameEl.textContent = "#" + (i + 1) + " " + camTitle(camRows[i]);
+  }
+
+  function onSettingsClick(e) {
+    const el = e.target.closest ? e.target.closest("button") : null;
+    if (!el) return;
+    // the Show/Hide button on a camera's password field
+    if (el.dataset.reveal !== undefined) {
+      const input = $('#camEditor input[data-row="' + el.dataset.reveal + '"][data-k="password"]');
+      if (input) {
+        const hide = input.type === "text";
+        input.type = hide ? "password" : "text";
+        el.textContent = hide ? "Show" : "Hide";
+        el.setAttribute("aria-pressed", hide ? "false" : "true");
+      }
+      return;
+    }
+    // a tag's × in an account picker
+    if (el.dataset.removeUser) {
+      const key = el.dataset.removeUser;
+      if (pickSet(key).delete(el.dataset.name)) { refreshPicker(key); markDirty(); }
+      return;
+    }
+    // the disclosure button on a camera card: open it for editing, or fold it away
+    if (el.dataset.camToggle !== undefined) {
+      const row = camRows[Number(el.dataset.camToggle)];
+      if (row) {
+        if (!openCards.delete(row)) openCards.add(row);   // a second press folds it shut
+        renderCameras();
+      }
+      return;
+    }
+    if (el.id === "camAddRow") {
+      const row = blankCamRow();
+      camRows.push(row);
+      openCards.add(row);        // a brand-new row opens ready to fill in
+      renderCameras();
+      markDirty();
+      return;
+    }
+    if (el.dataset.camDel) {
+      const i = Number(el.dataset.camDel);
+      if (camRows[i]) openCards.delete(camRows[i]);
+      camRows.splice(i, 1);
+      renderCameras();
+      renderScan();   // the address is unconfigured again, so its Add button may return
+      markDirty();
+      return;
+    }
+    if (el.dataset.camUp) {
+      const i = Number(el.dataset.camUp);
+      if (i > 0) { const r = camRows.splice(i, 1)[0]; camRows.splice(i - 1, 0, r); renderCameras(); markDirty(); }
+      return;
+    }
+    if (el.dataset.camDown) {
+      const i = Number(el.dataset.camDown);
+      if (i < camRows.length - 1) { const r = camRows.splice(i, 1)[0]; camRows.splice(i + 1, 0, r); renderCameras(); markDirty(); }
+    }
+  }
+
+  // Read the form back out. Only the keys the schema declares are read, so a stray
+  // input can never smuggle a setting the plugin does not know about.
+  function collectSettings() {
+    const out = {};
+    for (const key of (setSchema && setSchema.order) || []) {
+      const f = setSchema.fields[key];
+      if (!f) continue;
+      if (f.type === "array") { out[key] = camRows.map((r) => Object.assign({}, r)); continue; }
+      if (f.type === "username") { out[key] = Array.from(pickSet(key)); continue; }
+      const el = $("#set-" + key);
+      if (!el) continue;
+      if (f.type === "boolean") out[key] = !!el.checked;
+      else if (f.type === "number") {
+        const raw = String(el.value).trim();
+        const n = Number(raw);
+        out[key] = raw === "" ? "" : (Number.isFinite(n) ? n : raw);
+      } else out[key] = el.value;
+    }
+    return out;
+  }
+
+  // A canonical form for one setting, so "did this change?" does not depend on
+  // whether an untouched camera row happened to carry a key at all (a row saved by
+  // the HFS admin form may omit onvifUrl/invertX entirely, for instance).
+  function canonSetting(key, v) {
+    const f = setSchema && setSchema.fields[key];
+    if (f && f.type === "array")
+      return JSON.stringify((v || []).map((r) => camFields.map((x) => String(r && r[x.k] != null ? r[x.k] : ""))));
+    // An account list is a set, not a sequence: re-adding the same account in a
+    // different order is not a change, so it is compared sorted.
+    if (f && f.type === "username")
+      return JSON.stringify((v || []).map(String).slice().sort());
+    return JSON.stringify(v);
+  }
+
+  async function saveSettings() {
+    if (!setSchema) return;
+    const all = collectSettings();
+    // Send only what changed: a smaller payload, and a field nobody touched can
+    // never be written with a value the server did not just report.
+    const changed = {};
+    let n = 0;
+    for (const k of Object.keys(all)) {
+      if (canonSetting(k, all[k]) !== canonSetting(k, setValues[k])) { changed[k] = all[k]; n++; }
+    }
+    if (!n) { setMsg("nothing to save", "ok"); toast("No changes to save"); return; }
+    const btn = $("#settingsSave");
+    if (btn) btn.disabled = true;
+    setMsg("saving…");
+    try {
+      const j = await configRequest("set", { values: changed });
+      toast("Settings saved: " + (j.applied || []).join(", "));
+      if (j.warnings && j.warnings.length) toast("Ignored: " + j.warnings.join("; "), "error");
+      const movedPath = Object.prototype.hasOwnProperty.call(changed, "basePath");
+      await loadSettings();
+      setMsg("saved " + clockText(), "ok");
+      // "Web path" moves this page's own address, so the old one stops being served
+      // the moment the new value applies. Follow it rather than leave a dead page.
+      if (movedPath) {
+        const nb = normBase((j.values || {}).basePath);
+        setMsg("Web path changed — opening " + nb + "…", "ok");
+        setTimeout(() => { location.replace(nb + "/admin.html"); }, 900);
+      }
+    } catch (e) {
+      setMsg("save failed: " + e.message, "error");
+      toast("Save failed: " + e.message, "error");
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  // The same normalisation the plugin applies (see normalizeBase): missing or "/"
+  // falls back to /hfs-nvr, and a trailing slash is dropped.
+  function normBase(b) {
+    const s = String(b == null ? "" : b);
+    if (!s.startsWith("/") || s === "/") return "/hfs-nvr";
+    return s.length > 1 ? s.replace(/\/+$/, "") : s;
+  }
+
+  function bindSettings() {
+    const panel = $("#settingsPanel");
+    if (!panel) return;
+    // One delegated set of listeners for the whole panel: camera rows, the account
+    // pickers and the conditional fields all work through them, so a repaint never
+    // has to re-bind anything. applyConditions() runs on every edit because a switch
+    // or a dropdown can reveal or hide another field.
+    panel.addEventListener("input", (e) => {
+      onCamEdit(e); onPickerFilter(e); applyConditions(); markDirty();
+    });
+    panel.addEventListener("change", (e) => {
+      onCamEdit(e); onPickerChange(e); applyConditions(); markDirty();
+    });
+    panel.addEventListener("click", onSettingsClick);
+    const save = $("#settingsSave");
+    if (save) save.addEventListener("click", saveSettings);
+    const reload = $("#settingsReload");
+    if (reload) reload.addEventListener("click", () => loadSettings());
+  }
+
+  bindSettings();
+  // loadSettings() renders the form, and rendering it is what wires the scan controls (they live
+  // inside the cameras field) -- so there is nothing to bind for the scan here at boot.
+  loadSettings();
+  bootNav();
+  help.bindHelp();
+  tick();
+  setInterval(tick, 5000);
+  </script>
+</body>
+</html>

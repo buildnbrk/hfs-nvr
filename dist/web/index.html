@@ -1,0 +1,680 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Live · HFS NVR</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body data-page="live">
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="bt">
+        <strong id="brandTitle">HFS NVR</strong>
+        <small>IP camera network recorder</small>
+      </span>
+    </div>
+    <nav class="tabs">
+      <a href="index.html" data-page="live">Live</a>
+      <a href="recordings.html" data-page="recordings">Recordings</a>
+      <a href="ptz.html" data-page="ptz">PTZ</a>
+      <a href="admin.html" data-page="admin">Setup</a>
+    </nav>
+    <div class="topmeta">
+      <span class="pill" id="camPill"><span class="dot st-idle"></span><span id="camPillTxt">loading…</span></span>
+      <button class="help-btn" id="helpBtn" type="button"
+              title="Help for this page" aria-label="Help for this page">?</button>
+      <span id="clock"></span>
+    </div>
+  </header>
+
+  <main>
+    <div id="banner"></div>
+
+    <section class="grid" id="grid"></section>
+  </main>
+
+  <!-- live viewer modal -->
+  <div class="overlay viewer" id="overlay">
+    <div class="modal viewer">
+      <div class="modal-head">
+        <span id="mTitle" style="font-weight:700">Camera</span>
+        <a class="btn" id="mRec" href="recordings.html">▶ Recordings</a>
+        <a class="btn" id="mPtz" href="ptz.html">◎ PTZ</a>
+        <button class="x" title="Close" aria-label="Close">✕</button>
+      </div>
+      <div class="vidwrap">
+        <!-- Zoom/pan wrapper: the transform is applied HERE, so a zoom is never reset by
+             the per-frame buffer swap below and the status tag stays put. Bound only for a
+             desktop pointer; a phone keeps its own pinch. -->
+        <div class="zoom-layer" id="liveZoom">
+          <!-- two stacked frame buffers (see startLiveSnap): only the hidden one
+               is ever loaded, so the visible frame is never blanked -->
+          <img id="liveSnapA" class="live-frame front" alt="Live view" decoding="async" draggable="false">
+          <img id="liveSnapB" class="live-frame" alt="" aria-hidden="true" decoding="async" draggable="false">
+        </div>
+        <div class="state-tag" id="liveTag"><span class="dot" style="background:var(--accent)"></span><span id="liveTagTxt">STARTING…</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Help: THIS page's own, and nothing else's. The camera wall and the live
+       viewer only - recordings, PTZ and camera setup each explain themselves on
+       their own page. A page-level overlay rather than part of <main>, so the
+       status repaint cannot rebuild it out from under someone reading it. -->
+  <div class="overlay" id="helpOverlay" role="dialog" aria-modal="true"
+       aria-labelledby="helpTitle" aria-hidden="true">
+    <div class="modal help">
+      <div class="modal-head">
+        <span class="m-title" id="helpTitle">Live help</span>
+        <button class="x" id="helpX" aria-label="Close help">×</button>
+      </div>
+      <div class="help-body">
+
+        <section class="help-sec">
+          <h4>The wall</h4>
+          <p>One card per camera with live view on; the picture is a snapshot slide show rather than a
+            video stream, so no player is needed. Live view off shows a shield instead.</p>
+          <p>A camera whose setup row has <b>Hide when not reachable</b> ticked is left off the wall
+            while it is offline, and returns on its own once the camera is back.</p>
+        </section>
+
+        <section class="help-sec">
+          <h4>Reading the badge</h4>
+          <ul>
+            <li><b>ONLINE</b> — the stream is running and fresh frames are arriving.</li>
+            <li><b>LIVE · REC DOWN</b> — you can watch, but recording is not running for this
+              camera. Usually a recording problem, not a network one.</li>
+            <li><b>CONNECTING</b> — starting, or retrying after a failure.</li>
+            <li><b>OFFLINE</b> — nothing is running. The recorder keeps retrying by itself.</li>
+            <li><b>DISABLED</b> — switched off for that camera. <b>IDLE</b> — configured, but
+              neither live nor recording is wanted.</li>
+          </ul>
+        </section>
+
+        <section class="help-sec">
+          <h4>Opening a camera</h4>
+          <ul>
+            <li>Click a card for the full-screen viewer; its corner tag names the stage (STARTING,
+              LIVE, WAITING FOR FRAME, SIGNAL LOST — retrying). It links to that camera's
+              Recordings and PTZ pages, and <kbd>Esc</kbd> or a click outside closes it.</li>
+          </ul>
+        </section>
+
+        <section class="help-sec">
+          <h4>Refresh rate</h4>
+          <ul>
+            <li>How often the cards and the viewer refresh is the admin's <b>Live view frames per
+              second</b> setting, 1–10: 1 is the lightest and closest to real time, 10 the
+              smoothest.</li>
+            <li>The camera is opened once and the frames are shared, so ten viewers cost the same as one;
+              nothing is written to disk while a camera is only watched.</li>
+            <li>A background tab stops asking for frames; returning to it refreshes at once.</li>
+          </ul>
+        </section>
+
+        <section class="help-sec">
+          <h4>When a camera has no picture</h4>
+          <ul>
+            <li>The badge, and the viewer's corner tag, say which stage it reached. The recorder
+              keeps retrying either way.</li>
+            <li>The latest failure is in <code>logs/CAMERA_rec.log</code> on the HFS host.</li>
+            <li>A camera that never comes up is a setup question: the <b>Setup</b> page asks the
+              camera what it really is and proves the address works. HFS administrator only.</li>
+          </ul>
+        </section>
+
+        <section class="help-sec">
+          <h4>What this page can do</h4>
+          <ul>
+            <li>Its own audience, set in the Settings panel; a page this account may not open is hidden
+              rather than shown and then refused.</li>
+            <li>Watching needs only permission to open the page. It cannot change a setting, delete
+              anything, or move a camera.</li>
+            <li>Camera logins never reach the browser: the recorder holds them, and only pictures are
+              relayed.</li>
+          </ul>
+        </section>
+      </div>
+      <div class="modal-foot">
+        <button class="btn primary" id="helpDone">Close</button>
+        <span class="help-foot-note">Esc, or a click outside the panel, closes this too.</span>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/common.js"></script>
+  <script>
+  "use strict";
+
+  const grid = $("#grid");
+  const banner = $("#banner");
+  let state = { cameras: [] };
+  let lastSig = "";
+  let activeCam = null;   // camera currently shown in the modal
+  let openToken = 0;
+  let caps = null;        // per-user capabilities (state/access.json)
+
+  const groupOf = (c) => {
+    if (!c.enabled) return "disabled";
+    if (c.status === "online") return "live";
+    return "offline";
+  };
+
+  // Cameras whose setup row asked to stay off the wall while unreachable. The
+  // ids arrive in state/access.json (the plugin derives them from the settings),
+  // so this is display-only: nothing about capture changes, and no stream is
+  // restarted to honour it.
+  const hideOffline = new Set();
+  // Reachable = the stream is up, the same test groupOf() uses for "live".
+  const isReachable = (c) => c.status === "online";
+
+  /* ---------- what is ACTUALLY happening ---------- */
+  // live_wanted / record_wanted are the ADMIN'S INTENT - what the config asked a
+  // camera to do. They stay true while a camera is offline or producing nothing,
+  // so driving the badges from them leaves LIVE and REC pulsing on a dead camera
+  // next to a NO SIGNAL shield. These two helpers answer the honest question
+  // instead: is the stream running AND are frames actually arriving?
+  // frames_fresh is absent on an older recorder, so !== false keeps this
+  // backward compatible (a missing field is treated as healthy).
+  const camLiveOk = (c) =>
+    !!(c && c.live_wanted && c.live_running && c.frames_fresh !== false);
+  // Live and recording share ONE ffmpeg per camera, so when live is wanted but no
+  // frames are coming there is nothing being recorded either. A record-only camera
+  // publishes no live frames by design, so only apply the freshness test when live
+  // is also wanted.
+  const camRecOk = (c) =>
+    !!(c && c.record_wanted && c.record_running
+       && (!c.live_wanted || c.frames_fresh !== false));
+
+  /* ---------- card rendering ---------- */
+  function camCard(c) {
+    const meta = statusMeta(c.status);
+    const g = groupOf(c);
+    // only treat it as live when frames are actually arriving
+    const liveOk = camLiveOk(c);
+    const clickable = c.live_wanted && (c.live_running || c.status === "connecting");
+
+    // The wall shows the SAME 1 s frames the full-screen viewer uses. snap.jpg is
+    // already written by the camera's single ffmpeg whenever snapshot fps is on,
+    // so reusing it for every card costs no extra encode and no extra RTSP
+    // session. thumb.jpg (the older, slower still) is only the fallback for a
+    // live camera with snapshot fps set to 0.
+    const frameUrl = c.snap || c.thumb;
+    let stage;
+    if (liveOk && frameUrl) {
+      // two stacked buffers (see pumpWallFrame): only the hidden one is loaded,
+      // and the visible one is replaced only once the new frame has decoded
+      stage = `<img class="thumb front" alt="" data-frame="${esc(frameUrl)}" data-fps="${esc(c.snap_fps || 0)}">`
+            + `<img class="thumb" alt="" aria-hidden="true">`;
+    } else {
+      const msg =
+        g === "disabled" ? "DISABLED"
+        : (c.live_running && c.frames_fresh === false) ? "NO VIDEO"
+        : g === "offline" ? "NO SIGNAL" : "OFFLINE";
+      stage = shieldSVG(msg);
+    }
+
+    // Badges state what is happening, not what was asked for: an offline camera
+    // shows its OFFLINE / NO SIGNAL shield with no pulsing LIVE or REC.
+    let badges = "";
+    if (camLiveOk(c)) badges += '<span class="badge live"><span class="dot"></span>LIVE</span>';
+    if (camRecOk(c)) badges += '<span class="badge rec"><span class="dot"></span>REC</span>';
+
+    const uptime = (c.live_uptime != null && liveOk)
+      ? `<span class="stat">🕒 ${fmtClock(c.live_uptime)}</span>` : "";
+    const msgTxt = c.message ? `<div class="msgline">${esc(c.message)}</div>` : "";
+    // why it is not streaming, in plain words (mapped by the recorder from
+    // ffmpeg's own error), shown under the card so each camera explains itself
+    const errTxt = c.error ? `<div class="msgline err">⚠ ${esc(c.error)}</div>` : "";
+
+    return `<div class="card ${g === "offline" ? "offline" : ""} ${clickable ? "live-click" : ""}"
+              data-cam="${esc(c.id)}" data-group="${g}">
+      <div class="stage">${stage}
+        <div class="badges">${badges}</div>
+      </div>
+      <div class="statusline">
+        <span class="name" title="${esc(c.name)}">${esc(c.name)}</span>
+        <span class="meta">${uptime}<span class="statpill ${meta.cls}"><span class="dot"></span>${esc(meta.label)}</span></span>
+      </div>
+      ${msgTxt}${errTxt}
+    </div>`;
+  }
+
+  function buildGrid() {
+    if (!state.cameras.length) {
+      grid.innerHTML = `<div class="empty">
+        ${cameraIconSVG(52)}
+        <h3>No cameras configured</h3>
+        <p>The recorder found zero cameras in its config.</p>
+        <p>Add cameras to the recorder config (it hot-reloads) and refresh.</p>
+      </div>`;
+      return;
+    }
+    // Drop the cards whose camera asked to stay off the wall while it is offline.
+    // A reachable camera is always shown, so a hidden one reappears by itself as
+    // soon as the recorder reports it back up.
+    const shown = state.cameras.filter((c) => !(hideOffline.has(c.id) && !isReachable(c)));
+    // every pump still running belongs to a card that is about to be replaced
+    stopWall();
+    grid.innerHTML = shown.map(camCard).join("");
+
+    // wire up clicks
+    $$("#grid .card").forEach((el) => {
+      el.addEventListener("click", () => {
+        const cam = shown.find((c) => c.id === el.dataset.cam);
+        if (!cam) return;
+        saveCam(cam.id);   // remember it for the Recordings and PTZ pages
+        if (cam.live_wanted && (cam.live_running || cam.status === "connecting")) {
+          openLive(cam);
+        } else {
+          toast("This camera is not live right now. Open Recordings to watch saved clips.", "error");
+          setTimeout(() => { location.href = "recordings.html?cam=" + encodeURIComponent(cam.id); }, 900);
+        }
+      });
+    });
+    startWall();
+  }
+
+  /* ---------- live wall: the 1 s frames, every camera at once ---------- */
+  // Each card pumps its own frames instead of the page refreshing them on a
+  // timer. It loads the next frame into the HIDDEN buffer, reveals it only once
+  // it has decoded, then waits out whatever is left of the frame period. So the
+  // request rate follows the camera rather than a fixed clock (a fixed 1 s timer
+  // aliases against the producer and asks for the same still twice, which shows
+  // as a stutter), and a slow camera or slow link can never stack requests up.
+  let wallToken = 0;       // bumped to cancel every running loop on a rebuild
+  // Start paused when the page was opened in a background tab (middle-click, a
+  // restored session), so it does not begin pulling frames nobody is looking at.
+  let wallPaused = document.hidden === true;
+
+  // How long one frame is worth waiting for. snap_fps comes from the recorder, so
+  // the wall asks at exactly the rate the camera is producing; a camera with
+  // snapshot fps off falls back to the slower thumb.jpg and has no published
+  // rate, so assume its 10 s default.
+  function framePeriodMs(fps) {
+    const f = Number(fps) || 0;
+    // Honour the configured rate all the way to 10 fps (100 ms). The pump below
+    // waits for load+decode before scheduling the next frame, so a slow camera or
+    // link cannot stack requests up even at the top rate.
+    return f > 0 ? Math.max(100, Math.round(1000 / f)) : 10000;
+  }
+
+  function stopWall() {
+    wallToken++;
+    $$("#grid .stage").forEach((st) => {
+      if (st._pump) { clearTimeout(st._pump); st._pump = null; }
+    });
+  }
+
+  function startWall() {
+    stopWall();
+    const token = ++wallToken;
+    $$("#grid .stage").forEach((st) => {
+      const imgs = $$("img.thumb", st);
+      if (imgs.length !== 2) return;   // shield instead of frames
+      // The URL and rate live on the FIRST buffer, which stays the anchor of the
+      // pair no matter which member is on screen -- so it must be read from
+      // imgs[0] even when imgs[1] is the one currently displayed.
+      const url = imgs[0].dataset.frame;
+      if (!url) return;
+      // Resuming after a pause restarts the pumps over the existing DOM and the
+      // front class may now be on the other buffer. Honour it: loading into the
+      // visible buffer would blank the frame on every swap, which is precisely
+      // what the pairing exists to prevent.
+      const front = imgs.find((i) => i.classList.contains("front")) || imgs[0];
+      pumpWallFrame(token, {
+        st, front, back: front === imgs[0] ? imgs[1] : imgs[0], url,
+        period: framePeriodMs(imgs[0].dataset.fps),
+      });
+    });
+  }
+
+  function pumpWallFrame(token, card) {
+    if (token !== wallToken || wallPaused || !card.st.isConnected) return;
+    const back = card.back;          // the hidden buffer is the one that loads
+    const t0 = Date.now();
+    // arm the next fetch, then hand the two buffers over so the following round
+    // loads into whichever one is not on screen
+    const wait = (ms) => {
+      if (token !== wallToken) return;
+      clearTimeout(card.st._pump);
+      card.st._pump = setTimeout(() => {
+        if (token !== wallToken || wallPaused || !card.st.isConnected) return;
+        card.back = card.front;
+        card.front = back;
+        pumpWallFrame(token, card);
+      }, Math.max(0, ms));
+    };
+    back.onload = () => {
+      if (token !== wallToken || !card.st.isConnected) return;
+      const reveal = () => {
+        if (token !== wallToken || !card.st.isConnected) return;
+        // ready to paint: bring it to the front, retire the previous frame. Both
+        // layers are opaque, so a buffer still being rasterized just shows for one
+        // more frame -- never the black background.
+        card.front.classList.remove("front");
+        back.classList.add("front");
+        wait(card.period - (Date.now() - t0));
+      };
+      // decode() resolves only once the frame is fully ready to paint, so a
+      // half-decoded image can never be revealed (older browsers flip on load)
+      if (typeof back.decode === "function") back.decode().then(reveal, reveal);
+      else reveal();
+    };
+    back.onerror = () => {
+      if (token !== wallToken) return;
+      wait(Math.min(5000, card.period * 3));   // back off while it is down
+    };
+    // the still is served no-store, so this really re-reads the file
+    back.src = card.url + "?t=" + Date.now();
+  }
+
+  function updateCounts() {
+    const online = state.cameras.filter((c) => c.status === "online").length;
+    const pill = $("#camPill");
+    pill.innerHTML = `<span class="dot st-online"></span><span class="n">${online}</span> / ${state.cameras.length} online`;
+  }
+
+  function showBanner(text) {
+    banner.innerHTML = text
+      ? `<div class="banner">⚠ ${esc(text)}</div>` : "";
+  }
+
+  /* ---------- polling ---------- */
+  async function tick() {
+    try {
+      const st = await fetchJSON("state/cameras.json");
+      state = st;
+      if (st.title) { document.title = st.title + " · Live"; const b = $("#brandTitle"); if (b) b.textContent = st.title; }
+      showBanner("");
+      // error/message MUST be part of the signature, otherwise a camera whose
+      // only change is its failure reason (or the reason clearing) never
+      // repaints and the old text sticks on screen
+      const sig = state.cameras.map((c) =>
+        `${c.id}:${c.status}:${c.live_running}:${c.record_running}:${c.frames_fresh}:${c.error || ""}:${c.message || ""}`).join("|");
+      if (sig !== lastSig) {
+        lastSig = sig;
+        buildGrid();
+        if (activeCam) {
+          const cur = state.cameras.find((c) => c.id === activeCam.id);
+          if (cur) activeCam = cur;   // refresh the reference after the rebuild
+        }
+      }
+      // nothing to repaint when the signature is unchanged: the wall pumps its own
+      // frames, and the state JSON is still read every tick so the counts and the
+      // banner stay current
+      updateCounts();
+    } catch (e) {
+      lastSig = "";
+      showBanner("Cannot read state/cameras.json. Is the recorder running and writing into this public folder? (" + e.message + ")");
+      grid.innerHTML = `<div class="empty">${cameraIconSVG(52)}<h3>Recorder not reachable</h3>
+        <p>Start the recorder on the server with a valid config and it will create <b>state/</b>, <b>live/</b> and <b>recordings/</b> folders here automatically.</p></div>`;
+    }
+  }
+
+  /* ---------- modal / live playback ---------- */
+  function setLiveTag(txt, cls) {
+    const d = $("#liveTag");
+    if (!d) return;
+    const dot = d.querySelector(".dot");
+    dot.style.background =
+      cls === "online" ? "var(--ok)"
+      : cls === "offline" ? "var(--bad)" : "var(--accent)";
+    $("#liveTagTxt").textContent = txt;
+  }
+
+  // Live playback is a JPEG snapshot slide show. The recorder overwrites
+  // live/<id>/snap.jpg at the configured rate and we re-request it with a
+  // cache-buster: no HLS, no player library, no extra RTSP session, and each
+  // frame is fetched only after the previous one settles so a slow link cannot
+  // pile up requests.
+  //
+  // Frames are DOUBLE BUFFERED across two stacked <img> elements: we only ever
+  // load into the HIDDEN buffer, then flip which one is on top once it has
+  // decoded. The visible element's src is therefore never disturbed while it is
+  // on screen. Without this, Safari blanks the visible <img> the instant its src
+  // changes, which shows as a black flash on every refresh (very obvious in the
+  // full-screen viewer, where frames arrive about once a second).
+  let snapTimer = null;
+  let snapFails = 0;
+  let frontFrame = null;   // the buffer currently on screen
+
+  function liveFrameEls() { return [$("#liveSnapA"), $("#liveSnapB")].filter(Boolean); }
+
+  function stopSnap() {
+    if (snapTimer) { clearTimeout(snapTimer); snapTimer = null; }
+    liveFrameEls().forEach((el) => {
+      el.removeAttribute("src");
+      el.classList.toggle("front", el.id === "liveSnapA");
+    });
+    frontFrame = null;
+  }
+
+  /* ---------- desktop zoom & pan for the full-screen live view ---------- */
+  // On a phone the browser's own pinch already zooms the page, so nothing here is
+  // bound for a touch pointer: the controls stay hidden and a tap still closes the
+  // viewer. On a desktop (a fine pointer) the picture is zoomed and panned INSIDE the
+  // viewer instead -- wheel, drag, double-click and the buttons all drive one
+  // transform, and it is applied to the wrapper holding BOTH buffers so the per-frame
+  // swap never resets it.
+  const zoomLayer = $("#liveZoom");
+  const zoomHost = zoomLayer && zoomLayer.parentElement;
+  const finePointer = !!(window.matchMedia
+    && window.matchMedia("(hover: hover) and (pointer: fine)").matches);
+  const ZOOM = { scale: 1, x: 0, y: 0 };
+  const ZOOM_MAX = 8;
+
+  function zoomApply() {
+    if (!zoomLayer) return;
+    zoomLayer.style.transform =
+      `translate(${ZOOM.x}px, ${ZOOM.y}px) scale(${ZOOM.scale})`;
+    if (zoomLayer) zoomLayer.style.cursor = ZOOM.scale > 1 ? "grab" : "";
+  }
+  // Keep the scaled picture covering its box: without this a pan could drag the image
+  // off the edge and show black, which reads as a bug.
+  function zoomClamp() {
+    if (!zoomHost) return;
+    const w = zoomHost.clientWidth, h = zoomHost.clientHeight;
+    const maxX = Math.max(0, (w * ZOOM.scale - w) / 2);
+    const maxY = Math.max(0, (h * ZOOM.scale - h) / 2);
+    ZOOM.x = Math.min(maxX, Math.max(-maxX, ZOOM.x));
+    ZOOM.y = Math.min(maxY, Math.max(-maxY, ZOOM.y));
+  }
+  // Scale about (cx,cy) -- a point measured from the centre of the box -- so whatever
+  // is under the cursor stays under it.
+  function zoomSet(scale, cx, cy) {
+    const next = Math.min(ZOOM_MAX, Math.max(1, scale));
+    const k = next / ZOOM.scale;
+    ZOOM.x = cx - (cx - ZOOM.x) * k;
+    ZOOM.y = cy - (cy - ZOOM.y) * k;
+    ZOOM.scale = next;
+    zoomClamp();
+    zoomApply();
+  }
+  function zoomReset() { ZOOM.scale = 1; ZOOM.x = 0; ZOOM.y = 0; zoomApply(); }
+
+  if (zoomLayer && finePointer) {
+    // Measure against the UNTRANSFORMED box (.vidwrap): getBoundingClientRect() on the
+    // zoomed layer would already include the scale and skew the anchor point.
+    const pointAt = (clientX, clientY) => {
+      const r = (zoomHost || zoomLayer).getBoundingClientRect();
+      return [clientX - (r.left + r.width / 2), clientY - (r.top + r.height / 2)];
+    };
+    // Everything below is bound to the IMAGE layer, never .vidwrap: the zoom bar is a
+    // SIBLING of this layer, so a button press can no longer bubble into these handlers.
+    // (Binding them to .vidwrap made a click on "−" also fire dblclick -> 200%, and made
+    // a button press start a drag.)
+    zoomLayer.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const [cx, cy] = pointAt(e.clientX, e.clientY);
+      zoomSet(ZOOM.scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15), cx, cy);
+    }, { passive: false });
+    // An <img> is natively draggable: a pan would start the browser's own image drag and
+    // pointermove would stop dead -- the "moves a small bit then stops" symptom. Refuse it.
+    zoomLayer.addEventListener("dragstart", (e) => e.preventDefault());
+    let drag = null;
+    zoomLayer.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || ZOOM.scale <= 1) return;
+      e.preventDefault();
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, ox: ZOOM.x, oy: ZOOM.y };
+      try { zoomLayer.setPointerCapture(e.pointerId); } catch (_) { /* not fatal */ }
+      zoomLayer.style.cursor = "grabbing";
+    });
+    zoomLayer.addEventListener("pointermove", (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      ZOOM.x = drag.ox + (e.clientX - drag.x);
+      ZOOM.y = drag.oy + (e.clientY - drag.y);
+      zoomClamp();
+      zoomApply();
+    });
+    const endDrag = (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      try { zoomLayer.releasePointerCapture(drag.id); } catch (_) { /* already gone */ }
+      drag = null;
+      zoomLayer.style.cursor = ZOOM.scale > 1 ? "grab" : "";
+    };
+    zoomLayer.addEventListener("pointerup", endDrag);
+    zoomLayer.addEventListener("pointercancel", endDrag);
+    zoomLayer.addEventListener("dblclick", (e) => {
+      e.preventDefault();
+      if (ZOOM.scale > 1) { zoomReset(); return; }
+      const [cx, cy] = pointAt(e.clientX, e.clientY);
+      zoomSet(2, cx, cy);
+    });
+  }
+
+  // Keyboard zoom, so the on-screen buttons are not needed on a desktop: + / = in,
+  // - / _ out, 0 to fit. Bound once; only while the viewer is open, never while typing.
+  window.addEventListener("keydown", (e) => {
+    if (!finePointer) return;
+    const ov = $("#overlay");
+    if (!ov || !ov.classList.contains("open")) return;
+    const ho = $("#helpOverlay");
+    if (ho && ho.classList.contains("open")) return;
+    const t = e.target;
+    if (t && t.closest && t.closest("input, select, textarea")) return;
+    if (e.key === "+" || e.key === "=") { e.preventDefault(); zoomSet(ZOOM.scale * 1.25, 0, 0); }
+    else if (e.key === "-" || e.key === "_") { e.preventDefault(); zoomSet(ZOOM.scale / 1.25, 0, 0); }
+    else if (e.key === "0") { e.preventDefault(); zoomReset(); }
+  });
+
+  function startLiveSnap() {
+    stopSnap();
+    snapFails = 0;
+    const token = ++openToken;   // invalidates any previous poller
+    const [bufA, bufB] = liveFrameEls();
+    if (!activeCam || !bufA || !bufB) return;
+    frontFrame = bufA;
+    if (!activeCam.snap) {
+      setLiveTag("NO SNAPSHOT STREAM — enable live view fps", "offline");
+      return;
+    }
+    const fps = Math.max(1, Number(activeCam.snap_fps) || 1);
+    const period = Math.max(100, Math.round(1000 / fps));
+    setLiveTag("STARTING…", "connecting");
+
+    const fetchFrame = () => {
+      if (token !== openToken || !activeCam) return;
+      const back = frontFrame === bufA ? bufB : bufA;   // the hidden buffer
+      back.onload = () => {
+        if (token !== openToken) return;
+        const flip = () => {
+          if (token !== openToken) return;
+          snapFails = 0;
+          // new frame is ready: bring it to the front, retire the previous one.
+          // Both layers are opaque, so if this layer is still being rasterized
+          // the old one simply shows for one more frame -- never black.
+          frontFrame.classList.remove("front");
+          back.classList.add("front");
+          frontFrame = back;
+          // A load only proves the plugin HAD a frame to serve -- it keeps the
+          // newest frame in memory after a camera dies, so a frozen picture would
+          // otherwise stay labelled LIVE. The state poll is the authority on
+          // whether the stream is still running; if it says the camera is gone,
+          // say so instead of claiming live.
+          const gone = activeCam
+            && (activeCam.live_running === false || activeCam.status === "offline");
+          setLiveTag(gone ? "SIGNAL LOST — retrying" : "LIVE",
+                     gone ? "offline" : "online");
+          snapTimer = setTimeout(fetchFrame, period);
+        };
+        // decode() resolves only once the frame is fully ready to paint, so a
+        // half-decoded image can never be revealed (older browsers flip on load)
+        if (typeof back.decode === "function") back.decode().then(flip, flip);
+        else flip();
+      };
+      back.onerror = () => {
+        if (token !== openToken) return;
+        snapFails++;
+        setLiveTag(snapFails > 2 ? "SIGNAL LOST — retrying" : "WAITING FOR FRAME…", "offline");
+        // back off a little while the camera is down, but keep trying
+        snapTimer = setTimeout(fetchFrame, Math.min(5000, period * 2 * Math.min(snapFails, 5)));
+      };
+      back.src = activeCam.snap + "?t=" + Date.now();
+    };
+    fetchFrame();
+  }
+
+  function openLive(cam) {
+    activeCam = cam;
+    zoomReset();                 // always open the viewer un-zoomed
+    $("#mTitle").textContent = cam.name;
+    const rec = $("#mRec");
+    if (rec) rec.href = "recordings.html?cam=" + encodeURIComponent(cam.id);
+    const ptz = $("#mPtz");
+    if (ptz) {
+      ptz.href = "ptz.html?cam=" + encodeURIComponent(cam.id);
+      // Offer PTZ only for a camera the admin enabled it on. It is also hidden
+      // entirely when this account may not open the PTZ page (applyCaps), and
+      // the server refuses the move either way. Until capabilities have loaded,
+      // show it and let the PTZ page explain if the camera cannot be driven.
+      const list = (caps && Array.isArray(caps.ptz_cameras)) ? caps.ptz_cameras : null;
+      ptz.style.display = (!caps || (list && list.includes(cam.id))) ? "" : "none";
+    }
+    openOverlay();
+    startLiveSnap();
+  }
+
+  setupOverlay();
+  window.__onModalClose = () => { openToken++; stopSnap(); zoomReset(); activeCam = null; };
+
+  // Tapping the picture closes the viewer: the natural gesture on mobile now that
+  // the viewer itself is full screen (the Fullscreen API is gone). It is bound ONLY
+  // for a touch/coarse pointer -- on a desktop the same drag is how the zoomed
+  // picture is moved around, so it must not also close the view. The ✕, Esc and a
+  // click outside still close it on every device.
+  if (!finePointer) liveFrameEls().forEach((el) => el.addEventListener("click", () => {
+    if (typeof window.__closeModal === "function") window.__closeModal();
+  }));
+
+  // A background tab must stop fetching: the wall would otherwise pull one JPEG
+  // per camera per second forever, on a phone that is in someone's pocket.
+  // Coming back restarts every pump so the wall is current immediately instead of
+  // waiting out the remainder of a period that was frozen while hidden.
+  document.addEventListener("visibilitychange", () => {
+    wallPaused = document.hidden;
+    if (!wallPaused) startWall();
+  });
+
+  /* ---------- this page's help ---------- */
+  const help = setupHelpOverlay();
+  help.bindHelp();
+  bootNav();
+  // Serve the nav from what this account may actually open. The server enforces
+  // the same rules, so this only stops offering tabs that would 403. The same
+  // answer carries the cameras the wall must leave out while offline, so once it
+  // lands, the wall is repainted (lastSig reset) to drop them.
+  loadCaps().then((c) => {
+    caps = c;
+    applyCaps(c);
+    for (const id of (c && c.hide_offline_cameras) || []) hideOffline.add(id);
+    lastSig = "";
+    tick();
+  });
+  tick();
+  setInterval(tick, 4000);
+  </script>
+</body>
+</html>

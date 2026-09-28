@@ -1,0 +1,1025 @@
+/* ==========================================================================
+   HFS-NVR dashboard stylesheet
+   Copy the contents of the "web" folder into your HFS public tree (e.g.
+   <public>/hfs-nvr/...) so the pages resolve relative paths (state/, live/, ...).
+   ========================================================================== */
+
+:root {
+  --bg: #0a0e13;
+  --bg2: #0e141c;
+  --panel: #121a24;
+  --panel2: #16202c;
+  --line: #22303f;
+  --text: #dbe6f1;
+  --muted: #7c8ea0;
+  --accent: #38bdf8;
+  --accent2: #0ea5e9;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --bad: #f87171;
+  --live: #ef4444;
+  --radius: 14px;
+  --shadow: 0 10px 30px rgba(0, 0, 0, .35);
+}
+
+* { box-sizing: border-box; }
+
+html, body { margin: 0; padding: 0; }
+
+body {
+  background:
+    radial-gradient(1200px 600px at 80% -10%, rgba(56, 189, 248, .08), transparent 60%),
+    var(--bg);
+  color: var(--text);
+  font-family: "Segoe UI", system-ui, -apple-system, Roboto, Helvetica, Arial, sans-serif;
+  min-height: 100vh;
+}
+
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+/* ---------------- top bar ---------------- */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 12px 22px;
+  background: rgba(10, 14, 19, .86);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.brand .bt { display: flex; flex-direction: column; min-width: 0; }
+.brand strong { font-size: 17px; letter-spacing: .3px; white-space: nowrap; }
+.brand small { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+nav.tabs { display: flex; gap: 6px; margin-left: auto; }
+nav.tabs a {
+  padding: 8px 16px;
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 13.5px;
+  font-weight: 600;
+  border: 1px solid transparent;
+}
+nav.tabs a:hover { color: var(--text); text-decoration: none; background: var(--panel2); }
+nav.tabs a.active {
+  color: var(--text);
+  background: var(--panel2);
+  border-color: var(--line);
+}
+nav.tabs a.active::before { content: "● "; color: var(--accent); font-size: 10px; vertical-align: 1px; }
+
+.topmeta { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12.5px; }
+.pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--line); background: var(--panel2);
+  padding: 5px 11px; border-radius: 999px; font-size: 12px; color: var(--text);
+}
+.pill .n { font-weight: 700; color: var(--accent); }
+
+/* ---------------- layout ---------------- */
+main { padding: 22px; max-width: 1600px; margin: 0 auto; }
+
+/* ---------------- live grid ---------------- */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 18px;
+}
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  transition: transform .12s ease, border-color .12s ease, box-shadow .12s ease;
+}
+.card.live-click:hover { transform: translateY(-2px); border-color: var(--accent2); box-shadow: var(--shadow); cursor: pointer; }
+.card.offline { opacity: .72; }
+
+.stage {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  background: #05070a;
+  overflow: hidden;
+}
+/* Live wall double buffering, the same trick the full-screen viewer uses: two
+   stacked frames per card, only the hidden one ever loaded. Both stay FULLY
+   OPAQUE and the swap just changes which one is on top, so the black background
+   can never show through. This matters far more on the wall now that it shows
+   one still a second: replacing a single <img>'s src blanks it on Safari on
+   every single frame, which reads as a strobe across the whole grid. */
+.stage img.thumb {
+  position: absolute; inset: 0;
+  z-index: 1;      /* the buffer behind: loads the next frame, hidden */
+  width: 100%; height: 100%;
+  object-fit: cover;
+  display: block;
+  /* keep both buffers on their own compositor layers so the z-index swap is an
+     atomic composite, not a re-rasterize that could blink */
+  will-change: transform;
+}
+.stage img.thumb.front { z-index: 2; }   /* on screen */
+.stage .shield {
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  flex-direction: column; gap: 8px;
+  color: var(--muted);
+  background: radial-gradient(circle at 50% 40%, #0c1118, #06090d);
+}
+.stage .shield .txt { font-size: 12px; letter-spacing: 2px; text-transform: uppercase; }
+/* above both frame buffers (z-index 2), or the LIVE/REC pills would be painted
+   underneath the picture */
+.stage .badges { position: absolute; top: 10px; left: 10px; z-index: 3; display: flex; gap: 6px; }
+.badge {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 10px; font-weight: 800; letter-spacing: 1px;
+  padding: 3px 8px; border-radius: 6px;
+}
+.badge.live { background: rgba(239, 68, 68, .9); color: #fff; }
+.badge.live .dot { width: 6px; height: 6px; border-radius: 50%; background: #fff; animation: pulse 1.1s infinite; }
+.badge.rec { background: rgba(15, 23, 42, .75); color: #fff; border: 1px solid rgba(255,255,255,.25); }
+.badge.rec .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--live); animation: pulse 1.4s infinite; }
+@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .25; } }
+
+.statusline {
+  display: flex; align-items: center; gap: 8px;
+  padding: 11px 13px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.statusline .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.statusline .meta { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.msgline { padding: 0 13px 11px; color: var(--muted); font-size: 11.5px; }
+.msgline:empty { display: none; }
+/* reason a camera is offline, mapped from ffmpeg's error by the recorder */
+.msgline.err { color: var(--bad); }
+
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.st-online .dot, .dot.st-online { background: var(--ok); box-shadow: 0 0 0 3px rgba(52,211,153,.15); }
+.st-connecting .dot { background: var(--accent); animation: pulse 1s infinite; }
+.st-offline .dot { background: var(--bad); }
+.st-disabled .dot, .st-idle .dot { background: #475569; }
+
+.stat { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11px; }
+
+/* per-camera status pill: what this camera is doing right now */
+.statpill {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 10.5px; font-weight: 800; letter-spacing: .6px;
+  padding: 4px 9px; border-radius: 999px; white-space: nowrap;
+  border: 1px solid var(--line); background: var(--panel2); color: var(--muted);
+}
+.statpill .dot { width: 7px; height: 7px; }
+.statpill.st-online { color: var(--ok); border-color: rgba(52, 211, 153, .4); }
+.statpill.st-connecting { color: var(--accent); border-color: rgba(56, 189, 248, .4); }
+.statpill.st-offline { color: var(--bad); border-color: rgba(248, 113, 113, .4); }
+.statpill.st-disabled, .statpill.st-idle { color: #94a3b8; }
+
+/* ---------------- empty & error ---------------- */
+.empty {
+  grid-column: 1 / -1;
+  text-align: center;
+  color: var(--muted);
+  padding: 60px 20px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.empty svg { opacity: .5; margin-bottom: 12px; }
+.empty h3 { margin: 0 0 6px; color: var(--text); font-size: 18px; }
+.empty p { margin: 0 0 4px; font-size: 13.5px; }
+.banner {
+  margin-bottom: 18px; padding: 12px 16px; border-radius: 10px;
+  border: 1px solid rgba(248,113,113,.4); background: rgba(248,113,113,.08);
+  color: #fecaca; font-size: 13px;
+}
+
+/* ---------------- modal ---------------- */
+.overlay {
+  position: fixed; inset: 0; z-index: 50;
+  background: rgba(3, 6, 10, .82);
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px;
+  overflow: hidden;
+  opacity: 0; pointer-events: none;
+  transition: opacity .15s ease;
+}
+.overlay.open { opacity: 1; pointer-events: auto; }
+.modal {
+  width: min(1000px, 96vw);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: var(--shadow);
+  display: flex; flex-direction: column;
+  max-height: 92vh;
+}
+.modal-head {
+  display: flex; align-items: center; gap: 12px;
+  padding: 14px 18px; border-bottom: 1px solid var(--line);
+}
+.modal-head .m-title { font-weight: 700; font-size: 16px; }
+.x {
+  margin-left: auto; cursor: pointer; border: 0; background: transparent;
+  color: var(--muted); font-size: 22px; line-height: 1; padding: 4px 8px; border-radius: 8px;
+}
+.x:hover { color: var(--text); background: var(--panel2); }
+.vidwrap { position: relative; background: #000; }
+.vidwrap video, .vidwrap img {
+  width: 100%; max-height: 62vh; display: block; background: #000;
+  object-fit: contain;
+}
+/* snapshot live view: keep a stable box while frames load so the modal does not
+   collapse between refreshes */
+.vidwrap img { min-height: 200px; }
+.vidwrap .state-tag {
+  position: absolute; left: 12px; bottom: 12px;
+  background: rgba(0,0,0,.6); color: #fff; font-size: 12px;
+  padding: 5px 10px; border-radius: 8px;
+  display: flex; align-items: center; gap: 8px;
+}
+.modal-foot {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 12px 18px; border-top: 1px solid var(--line);
+}
+.btn {
+  display: inline-flex; align-items: center; gap: 7px;
+  border: 1px solid var(--line); background: var(--panel2);
+  color: var(--text); padding: 8px 14px; border-radius: 9px;
+  cursor: pointer; font-size: 13px; font-weight: 600;
+}
+/* .btn sets display, which would otherwise beat the hidden attribute the pages use to
+   take a button out of the layout (the preset delete button, for one). */
+.btn[hidden] { display: none; }
+.btn:hover { border-color: var(--accent2); text-decoration: none; }
+.btn.primary { background: var(--accent2); border-color: var(--accent2); color: #04121c; }
+.btn.ghost { background: transparent; }
+
+/* ---------------- full-screen media viewer ----------------
+   Both the live snapshot viewer and the clip player open full-bleed: the
+   overlay loses its inset padding and the media is letterboxed with
+   object-fit: contain, so the whole frame stays visible on any aspect ratio.
+   This is pure CSS layout -- no Fullscreen API -- so it also works on iOS,
+   where Element.requestFullscreen() is not supported. */
+.overlay.viewer { padding: 0; }
+.modal.viewer {
+  /* Fill the fixed overlay exactly. The overlay is `position: fixed; inset: 0`,
+     so an absolutely positioned child at inset: 0 matches what is actually on
+     screen -- unlike 100vw/100dvh, which follow the LAYOUT viewport and drift
+     from the visual viewport once a page can scroll sideways or is zoomed.
+     width/height MUST be auto: inset only stretches a box that has no size of
+     its own, and the base .modal sets width: min(1000px, 96vw) (which is what
+     left the desktop view only ~3/4 filled). */
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  background: #000;
+  display: block;
+  overflow: hidden;
+}
+.modal.viewer .vidwrap {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  background: transparent;
+}
+.modal.viewer .vidwrap video,
+.modal.viewer .vidwrap img {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  min-height: 0;
+  margin: auto;
+  object-fit: contain;   /* best fit, aspect ratio kept, nothing cropped */
+  background: #000;
+}
+/* The head floats over the media so the picture uses the entire screen. The
+   action and close live up here rather than in a footer, which would overlap
+   the clip player's native video controls along the bottom edge. */
+.modal.viewer .modal-head {
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  z-index: 3;      /* above the frame buffers (1/2) so the controls stay clickable */
+  border: 0;
+  background: linear-gradient(rgba(0, 0, 0, .62), rgba(0, 0, 0, 0));
+  padding: 14px 18px 22px;
+  padding-top: max(14px, env(safe-area-inset-top));
+}
+.modal.viewer .modal-head #mTitle {
+  color: #fff;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* margin-left: auto (not 0) is what pushes the action button and close to the
+   right now that the id/path line that used to do it is gone */
+.modal.viewer .modal-head .x { color: #fff; font-size: 26px; margin-left: auto; }
+.modal.viewer .modal-head .x:hover { background: rgba(255, 255, 255, .14); }
+.modal.viewer .vidwrap .state-tag { z-index: 4; }
+/* Live viewer double buffering: two stacked frames, only the hidden one is
+   loaded. Both stay FULLY OPAQUE and the swap just changes which one is on top,
+   so the black background can never show through. (An opacity cross-fade over
+   black dims the picture mid-swap, which reads as a flash.) */
+.modal.viewer .vidwrap img.live-frame {
+  position: absolute;
+  inset: 0;
+  z-index: 1;      /* the buffer behind: loads the next frame, hidden */
+  /* keep both buffers on their own compositor layers so the z-index swap is an
+     atomic composite, not a re-rasterize that could blink */
+  will-change: transform;
+}
+.modal.viewer .vidwrap img.live-frame.front { z-index: 2; }   /* on screen */
+/* Desktop zoom/pan for the full-screen live view. The transform goes on the wrapper
+   that holds BOTH frame buffers, so a zoom is never reset by the per-frame swap and
+   the status tag stays put. On a touch device the browser's own pinch is left alone,
+   so nothing here is bound for it. */
+.modal.viewer .vidwrap .zoom-layer {
+  position: absolute; inset: 0; transform-origin: center center;
+  user-select: none; -webkit-user-select: none;
+}
+/* the frames inside the zoom layer must not start the browser's native image drag,
+   which would hijack a pan (belt and braces with draggable="false" in the markup) */
+.modal.viewer .vidwrap .zoom-layer img { -webkit-user-drag: none; }
+/* mobile: no grey tap flash on the tappable camera cards */
+.card { -webkit-tap-highlight-color: transparent; }
+
+/* ---------------- recordings ---------------- */
+.split { display: grid; grid-template-columns: 240px 1fr; gap: 18px; align-items: start; }
+aside.cams {
+  background: var(--panel); border: 1px solid var(--line);
+  border-radius: var(--radius);
+  /* Keep the camera list in view while the (often long) clip list scrolls.
+     .split already has align-items: start, which is what lets a grid child
+     stick at all. top clears the sticky topbar; the max-height keeps a long
+     camera list scrollable inside the panel instead of running off screen. */
+  position: sticky;
+  top: 72px;
+  max-height: calc(100vh - 92px);
+  max-height: calc(100dvh - 92px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+aside.cams .cam-item {
+  display: block; width: 100%; text-align: left;
+  padding: 12px 15px; border: 0; border-bottom: 1px solid var(--line);
+  background: transparent; color: var(--text); cursor: pointer;
+  font-size: 13.5px; display: flex; align-items: center; gap: 9px;
+}
+aside.cams .cam-item:hover { background: var(--panel2); }
+aside.cams .cam-item.active { background: var(--panel2); box-shadow: inset 3px 0 0 var(--accent); }
+aside.cams .cam-item .cnt { margin-left: auto; color: var(--muted); font-size: 11px; }
+section.list h2.day {
+  font-size: 14px; text-transform: uppercase; letter-spacing: 1px;
+  color: var(--muted); margin: 26px 0 8px;
+  display: flex; align-items: center; gap: 10px;
+}
+section.list h2.day::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+section.list h2.day:first-child { margin-top: 0; }
+/* Recordings list header: the order toggle and the day picker. Both are real
+   form controls -- a <button> and a <select> -- so both are keyboard and
+   screen-reader reachable, and they share one boxed look (.list-btn) so they
+   read as a matched pair instead of a sentence with a widget after it.
+
+   space-between puts the toggle on the left and the picker on the right; when
+   the row wraps, each control falls back to the left edge, which reads better
+   than the picker floating alone at the right of its own line. */
+.list-tools {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; flex-wrap: wrap; margin-bottom: 8px;
+}
+/* The two filter pickers travel together on the right, so the row reads as
+   "order ... | filters" and a wrap keeps each group intact instead of splitting
+   day from window. */
+.lt-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.list-btn {
+  /* width: auto beats the generic admin-form `select` rule further down this
+     file, which sets width: 100% and a 13px font -- these are inline controls,
+     not form fields. The explicit line-height is what keeps the <button> and the
+     <select> the same height; without it the UA defaults differ by a pixel. */
+  width: auto; max-width: 100%;
+  background: var(--panel2); color: var(--text);
+  border: 1px solid var(--line); border-radius: 8px;
+  padding: 5px 9px; font: inherit; font-size: 12.5px; line-height: 1.45;
+  cursor: pointer;
+}
+.list-btn:hover { border-color: var(--accent2); }
+.list-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+table.clips { width: 100%; border-collapse: collapse; background: var(--panel); border-radius: 10px; overflow: hidden; }
+table.clips th, table.clips td { padding: 10px 13px; text-align: left; font-size: 13px; border-bottom: 1px solid var(--line); }
+table.clips th { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .5px; }
+table.clips tr:last-child td { border-bottom: 0; }
+table.clips tbody tr:hover { background: var(--panel2); }
+table.clips td.num { font-variant-numeric: tabular-nums; color: var(--text); }
+table.clips td.size { color: var(--muted); white-space: nowrap; }
+table.clips td.act { text-align: right; white-space: nowrap; }
+table.clips td.act .del-btn { margin-left: 6px; }
+
+/* clip poster: a fixed 16:9 box. width:100% makes it follow the cell (desktop)
+   or the grid track (mobile), so the image can never overflow its column no
+   matter how large the thumbnail is allowed to be.
+
+   220px is the ceiling the layout can fund at every supported viewport (641px
+   and up). Because the table is border-box, this leaves a 210px image -- which
+   is why the recorder's POSTER_WIDTH is 440 (2x for HiDPI). The remaining
+   columns (Start, Size, actions) need ~354px, so 220 + 354 must fit inside the
+   list width; that is what the 900px stack breakpoint below guarantees. */
+table.clips td.thumb { width: 220px; padding: 6px 10px 6px 0; vertical-align: middle; }
+table.clips .clip-thumb {
+  display: block; width: 100%; aspect-ratio: 16 / 9;
+  object-fit: cover; border-radius: 4px; background: #000;
+}
+table.clips span.clip-thumb { background: rgba(255, 255, 255, .06); }
+
+/* ---------------- PTZ ---------------- */
+/* The PTZ page reuses the Recordings split (the camera list on the left) and puts
+   a live preview with the direction pad beside it. */
+.ptz-h {
+  margin: 0 0 12px; font-size: 20px;
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+}
+.ptz-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  gap: 18px;
+  align-items: start;
+}
+.ptz-view {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.ptz-vid {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  background: #000;
+  overflow: hidden;
+}
+/* Two stacked frames, the same double buffering the full-screen Live viewer
+   uses: only the hidden one is ever loaded, so the visible picture is never
+   blanked while the swap happens. */
+.ptz-vid img.live-frame {
+  position: absolute; inset: 0;
+  width: 100%; height: 100%;
+  object-fit: contain;
+  z-index: 1;
+  will-change: transform;
+}
+.ptz-vid img.live-frame.front { z-index: 2; }
+.ptz-vid .shield {
+  position: absolute; inset: 0; z-index: 3;
+  display: flex; align-items: center; justify-content: center;
+  flex-direction: column; gap: 8px;
+  color: var(--muted);
+  background: radial-gradient(circle at 50% 40%, #0c1118, #06090d);
+}
+.ptz-vid .state-tag {
+  position: absolute; left: 12px; bottom: 12px; z-index: 4;
+  background: rgba(0, 0, 0, .6); color: #fff; font-size: 12px;
+  padding: 5px 10px; border-radius: 8px;
+  display: flex; align-items: center; gap: 8px;
+}
+/* Preview zoom/pan wrapper: the transform goes here so it survives the frame swap,
+   and the status tag (outside it) stays put. Desktop-only, as in the viewer. */
+.ptz-vid .zoom-layer {
+  position: absolute; inset: 0; transform-origin: center center;
+  user-select: none; -webkit-user-select: none;
+}
+.ptz-vid .zoom-layer img { -webkit-user-drag: none; }
+.ptz-ctl { display: flex; flex-direction: column; gap: 16px; }
+/* The group heading: a small uppercase label above each block of controls. A heading may
+   carry a control on its right; space-between keeps any such control at the far edge and
+   leaves a heading with no control as a lone text item. */
+.ptz-ctl .grp-h {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  font-size: 11px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase;
+  color: var(--muted); margin-bottom: 8px;
+}
+/* ---------------- network scan (setup page) ---------------- */
+/* The network scan sits inside the Cameras section of the settings form now, so it reads as a
+   sub-box of that section rather than as a panel of its own: dashed, and inset by its own
+   padding rather than by a margin on the page. */
+.scan-inline {
+  margin-top: 18px; padding: 14px;
+  border: 1px dashed var(--line); border-radius: 10px;
+}
+.scan-inline .set-group-h { margin-bottom: 8px; }
+.scan-controls {
+  display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 12px 0 0;
+}
+.scan-controls input[type="text"] {
+  flex: 1 1 260px; min-width: 0; padding: 7px 10px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--bg2); color: var(--text);
+  font: inherit; font-size: 13px;
+}
+.scan-controls select {
+  padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--bg2); color: var(--text); font: inherit; font-size: 13px;
+}
+.scan-progress { margin-top: 12px; }
+.scan-bar { height: 6px; border-radius: 999px; background: var(--bg2); overflow: hidden; }
+.scan-bar > span {
+  display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s;
+}
+.scan-progress .ptz-note { margin-top: 6px; }
+.scan-out { margin-top: 12px; }
+.scan-out:empty { display: none; }
+.scan-row {
+  display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+  border-left: 3px solid var(--ok); background: var(--bg2); border-radius: 8px;
+  padding: 8px 10px; margin-bottom: 8px;
+}
+.scan-ip { font-weight: 700; }
+.scan-tag {
+  color: var(--accent); font-size: 10.5px; font-weight: 800;
+  letter-spacing: .6px; text-transform: uppercase;
+}
+.scan-ports { color: var(--muted); font-size: 12.5px; line-height: 1.6; }
+.scan-hint { color: var(--muted); word-break: break-all; }
+.scan-row .btn { padding: 3px 9px; font-size: 12px; }
+
+/* The per-page help icon in the topbar (one per page, each explaining its own
+   page). Round, so it reads as a button and not as stray punctuation. */
+.help-btn {
+  background: none; border: 1px solid var(--line); color: var(--accent);
+  border-radius: 999px; width: 26px; height: 26px; padding: 0; cursor: pointer;
+  font-weight: 800; font-size: 13px; line-height: 1; display: inline-flex;
+  align-items: center; justify-content: center;
+}
+.help-btn:hover { border-color: var(--accent); }
+.help-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.ptz-note { color: var(--muted); font-size: 12.5px; margin: 0; line-height: 1.55; }
+.ptz-note b { color: var(--text); }
+.ptz-note code { color: var(--accent); }
+.dpad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.zbtns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.presets { display: flex; flex-wrap: wrap; gap: 8px; }
+/* no presets to draw: do not leave an empty flex box adding space */
+.presets:empty { display: none; }
+.pbtn {
+  display: flex; align-items: center; justify-content: center;
+  border: 1px solid var(--line); background: var(--panel2); color: var(--text);
+  border-radius: 10px; padding: 12px 10px;
+  font: inherit; font-size: 15px; font-weight: 700;
+  cursor: pointer; min-width: 0;
+  /* No text selection and no scroll gesture on a press-and-hold control: on a
+     touch screen the browser would otherwise start a drag or scroll instead. */
+  user-select: none; -webkit-user-select: none; touch-action: none;
+  /* Fast by default; the .arming rule below swaps in a slow one, so an early
+     release snaps back instead of crawling back. */
+  transition: background .12s ease, border-color .12s ease, color .12s ease;
+}
+.pbtn:hover { border-color: var(--accent2); }
+.pbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pbtn.pressed, .pbtn:active {
+  background: var(--accent2); border-color: var(--accent2); color: #04121c;
+}
+/* A hold, armed: filling over exactly the page's HOLD_MS tells the user a hold is
+   under way and that letting go now offers a confirmation. */
+.pbtn.arming {
+  background: var(--accent2); border-color: var(--accent2); color: #04121c;
+  transition: background .7s linear, border-color .7s linear, color .7s linear;
+}
+/* The confirmation a hold opens, shared by ⌂ and the preset buttons. Nothing is sent
+   until one of its buttons is pressed, so a long press alone cannot rewrite a camera
+   position. */
+.ptz-confirm {
+  display: flex; flex-direction: column; gap: 10px;
+  margin-top: 10px; padding: 10px 12px;
+  border: 1px solid var(--line); border-left: 3px solid var(--accent2);
+  border-radius: 10px; background: var(--panel2);
+}
+/* without this, the display above would beat the hidden attribute the page sets */
+.ptz-confirm[hidden] { display: none; }
+.ptz-confirm .ptz-note { font-size: 12px; }
+/* "Save current position" and the inline name field it reveals */
+/* Save / Delete sit above the preset buttons they act on, so it reads as one group */
+.preset-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.preset-name { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.preset-name[hidden] { display: none; }
+/* Delete mode: pressing Delete turns every preset button red, and a single tap on one
+   removes the preset it names - no dialog stands between the tap and the removal, so the
+   red styling is the warning. The Delete button itself reads "Cancel" and wears the same
+   accent while the mode is on. */
+.btn.armed { border-color: var(--bad); color: var(--bad); }
+.preset-del-hint { margin-top: 10px; }
+.preset-del-hint[hidden] { display: none; }
+.presets .pbtn.del-armed {
+  border-color: var(--bad); color: var(--bad);
+  background: rgba(248, 113, 113, .12);
+}
+.presets .pbtn.del-armed:hover,
+.presets .pbtn.del-armed:active {
+  background: var(--bad); border-color: var(--bad); color: #1a0505;
+}
+/* Move mode: pressing Move turns the preset buttons green and makes them draggable, so the
+   order can be rearranged without touching the presets on the camera. A green button is a
+   handle, not a trigger - a bare tap does nothing. */
+.btn.armed-move { border-color: var(--ok); color: var(--ok); }
+.preset-move-hint { margin-top: 10px; }
+.preset-move-hint[hidden] { display: none; }
+.presets .pbtn.move-armed {
+  border-color: var(--ok); color: var(--ok);
+  background: rgba(52, 211, 153, .12);
+  cursor: grab; touch-action: none;
+}
+/* the button being dragged: lifted and outlined so the drop target reads clearly */
+.presets .pbtn.move-armed.dragging {
+  background: var(--ok); border-color: var(--ok); color: #05231a;
+  cursor: grabbing; opacity: .9;
+  outline: 2px dashed var(--ok); outline-offset: 2px;
+}
+.ptz-confirm-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.preset-name input {
+  flex: 1 1 160px; min-width: 0;
+  padding: 7px 10px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--panel); color: var(--text);
+  font: inherit; font-size: 13px;
+}
+.preset-name input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.presets .pbtn { padding: 8px 12px; font-size: 12.5px; font-weight: 600; }
+.ptz-speed { display: flex; align-items: center; gap: 10px; }
+.ptz-speed input[type=range] { width: 100%; accent-color: var(--accent2); }
+.ptz-speed span {
+  color: var(--muted); font-size: 12px;
+  min-width: 38px; text-align: right; font-variant-numeric: tabular-nums;
+}
+/* the camera picker marks which rows can actually be driven */
+aside.cams .cam-item .cam-name {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+aside.cams .cam-item .tag {
+  margin-left: auto; flex: 0 0 auto;
+  font-size: 10px; font-weight: 800; letter-spacing: .5px;
+  padding: 2px 7px; border-radius: 999px;
+  color: var(--accent); border: 1px solid rgba(56, 189, 248, .4);
+}
+aside.cams .cam-item .tag.off { color: var(--muted); border-color: var(--line); }
+
+@media (max-width: 900px) {
+  /* Same stacking the Recordings page does, for the same reason: a 240px camera
+     list would leave the preview too narrow. */
+  body[data-page="ptz"] main { padding: 14px; }
+  body[data-page="ptz"] .split { grid-template-columns: 1fr; }
+  /* The pad moves under the picture at full width, where a thumb can reach it. */
+  .ptz-main { grid-template-columns: 1fr; }
+}
+
+/* ---------------- PTZ diagnostics ---------------- */
+/* The connection tester: what the camera said, the stream URLs it reported, and the
+   verdict ffmpeg gave for each. It is a setup tool, so it lives on the Setup page
+   rather than under the picture on the PTZ page. */
+.ptz-diag .diag-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 0; }
+.diag-out:empty { display: none; }
+.diag-kv { display: grid; gap: 6px; margin: 12px 0; font-size: 12.5px; }
+.diag-kv > div { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.diag-key {
+  color: var(--muted); font-weight: 700; font-size: 10.5px;
+  letter-spacing: .6px; text-transform: uppercase; min-width: 54px;
+}
+.diag-sub {
+  margin: 14px 0 6px; color: var(--muted); font-size: 11px;
+  font-weight: 800; letter-spacing: 1px; text-transform: uppercase;
+}
+.diag-line {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 7px 10px; margin-bottom: 6px;
+  border: 1px solid var(--line); border-radius: 9px;
+  background: var(--bg2); font-size: 12.5px;
+}
+.diag-line.ok { border-left: 3px solid var(--ok); }
+.diag-line.bad { border-left: 3px solid var(--bad); }
+.diag-mark { font-weight: 800; }
+.diag-line.ok .diag-mark { color: var(--ok); }
+.diag-line.bad .diag-mark { color: var(--bad); }
+.diag-line.pending { border-left: 3px solid var(--accent); }
+.diag-line.pending .diag-mark { color: var(--accent); }
+.diag-hint { color: var(--muted); font-size: 12px; }
+.diag-line code { color: var(--accent); }
+.diag-uri { word-break: break-all; }
+.diag-err { color: var(--bad); }
+.diag-ok { color: var(--ok); }
+.diag-btn { padding: 4px 10px; font-size: 12px; }
+.diag-wait { color: var(--muted); font-size: 12.5px; padding: 8px 0; }
+.diag-tried { margin-top: 10px; }
+.diag-tried summary { color: var(--muted); font-size: 12px; cursor: pointer; }
+/* ---------------- page help overlay ---------------- */
+/* The topbar ? button opens this overlay. It lives outside #content so a status repaint
+   cannot rebuild it while it is being read. */
+.modal.help { width: min(820px, 96vw); }
+.help-body {
+  /* the modal is a flex column with a max-height, so min-height:0 is what makes this
+     middle part the one that scrolls instead of the panel growing past the screen */
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  padding: 4px 20px 18px;
+}
+.help-sec { margin-top: 22px; }
+.help-sec h4 {
+  margin: 0 0 9px; font-size: 12px; font-weight: 800; letter-spacing: 1px;
+  text-transform: uppercase; color: var(--accent);
+}
+.help-sec p { color: var(--muted); font-size: 13px; line-height: 1.65; margin: 0 0 10px; }
+.help-sec p:last-child { margin-bottom: 0; }
+.help-sec ul { margin: 0; padding-left: 20px; color: var(--muted); font-size: 13px; line-height: 1.65; }
+.help-sec li { margin-bottom: 7px; }
+.help-sec li:last-child { margin-bottom: 0; }
+.help-sec b { color: var(--text); }
+.help-sec i { color: var(--text); font-style: italic; }
+.help-sec code {
+  color: var(--accent); background: var(--bg2); border: 1px solid var(--line);
+  border-radius: 5px; padding: 1px 5px; font-size: 12px; overflow-wrap: anywhere;
+}
+.help-sec kbd {
+  display: inline-block; color: var(--text); background: var(--panel2);
+  border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px;
+  padding: 1px 6px; font-size: 11.5px; font-family: inherit;
+}
+.help-aside { border-left: 3px solid var(--line); padding-left: 12px; margin-top: 14px; }
+/* question-and-answer pairs, so a scanner finds the symptom not the paragraph */
+.help-dl { margin: 0; font-size: 13px; }
+.help-dl dt { color: var(--text); font-weight: 700; margin-top: 13px; }
+.help-dl dt:first-child { margin-top: 0; }
+.help-dl dd { margin: 4px 0 0; color: var(--muted); line-height: 1.65; }
+.help-dl code {
+  color: var(--accent); background: var(--bg2); border: 1px solid var(--line);
+  border-radius: 5px; padding: 1px 5px; font-size: 12px; overflow-wrap: anywhere;
+}
+.help-foot-note { color: var(--muted); font-size: 12px; }
+.diag-tried pre {
+  background: #05070a; border: 1px solid var(--line); border-radius: 8px;
+  padding: 10px; margin: 8px 0 0; max-height: 260px; overflow: auto;
+  font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-all;
+}
+
+/* ---------------- admin ---------------- */
+.panel {
+  background: var(--panel); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 18px;
+}
+.panel h3 { margin: 0 0 14px; font-size: 15px; display: flex; align-items: center; gap: 9px; }
+
+
+/* admin form */
+label.fl { display: block; margin: 10px 0 4px; font-size: 12px; color: var(--muted); font-weight: 600; }
+input[type=text], select, textarea {
+  width: 100%; background: var(--bg2); color: var(--text);
+  border: 1px solid var(--line); border-radius: 8px;
+  padding: 9px 11px; font-size: 13px; font-family: inherit;
+}
+textarea { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 12px; resize: vertical; }
+
+/* toast */
+#toasts { position: fixed; bottom: 18px; right: 18px; z-index: 90; display: flex; flex-direction: column; gap: 8px; }
+.toast {
+  background: var(--panel2); border: 1px solid var(--line); border-left: 4px solid var(--accent);
+  color: var(--text); padding: 10px 15px; border-radius: 10px; font-size: 13px;
+  box-shadow: var(--shadow); max-width: 360px;
+}
+.toast.err { border-left-color: var(--bad); }
+
+/* The recordings split stacks earlier than the rest of the responsive rules
+   because its clips table has to keep a 220px poster on the same line as the
+   action buttons. Below 900px the 240px camera sidebar would leave the table
+   narrower than it needs, so the sidebar moves on top. Scoped with
+   body[data-page="recordings"] so the live grid keeps its own 760px breakpoint
+   and the live page is untouched. */
+@media (max-width: 900px) {
+  body[data-page="recordings"] main { padding: 14px; }
+  body[data-page="recordings"] .split { grid-template-columns: 1fr; }
+  /* stacked layout: the camera list is full width above the clips, so making it
+     sticky would just eat vertical space -- drop back to normal flow */
+  aside.cams { position: static; max-height: none; overflow: hidden; }
+}
+
+@media (max-width: 760px) {
+  nav.tabs a { padding: 7px 10px; }
+  main { padding: 14px; }
+  .grid { grid-template-columns: 1fr; }
+  /* Nothing may force the page wider than the screen: a layout viewport wider
+     than the visual one is what makes the full-screen viewer look offset. */
+  html, body { overflow-x: hidden; }
+}
+
+/* Phones: the 4-column clips table cannot fit, so each row becomes a card with
+   the poster kept as a thumbnail. The column order is fixed, so "Size" is
+   re-added with ::before. */
+@media (max-width: 640px) {
+  table.clips thead { display: none; }
+  table.clips { display: block; background: transparent; border-radius: 0; }
+  table.clips tbody { display: block; }
+  table.clips tr {
+    display: grid;
+    /* First track holds the poster. The filename column is gone, so the text
+       track only carries the (short) start time and the size -- they need ~66px,
+       not the ~145px a filename demanded. The poster can therefore take half the
+       card and still leave the text room to breathe. */
+    grid-template-columns: min(150px, 50%) minmax(0, 1fr);
+    grid-template-areas:
+      "thumb start"
+      "thumb size"
+      "act   act";
+    align-items: start;
+    column-gap: 10px; row-gap: 2px;
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; padding: 10px 12px; margin-bottom: 10px;
+  }
+  table.clips td { display: block; border: 0; padding: 0; text-align: left; min-width: 0; }
+  table.clips td:nth-child(1) { grid-area: thumb; padding: 0 !important; width: auto; } /* poster */
+  table.clips td:nth-child(2) { grid-area: start; font-size: 15px; font-weight: 700; }
+  table.clips td:nth-child(3)::before { content: "Size "; }                /* Size */
+  table.clips td:nth-child(3) { grid-area: size; color: var(--muted); font-size: 12px; }
+  table.clips td.act {
+    grid-area: act; display: flex; gap: 8px; margin-top: 9px;
+    white-space: normal; text-align: left;
+  }
+  table.clips td.act .btn { flex: 1 1 0; justify-content: center; }
+  table.clips td.act .del-btn { margin-left: 0; }
+
+  /* The help overlay on a phone: the 24px backdrop padding costs real reading width
+     there, and the text column is narrow enough without it. */
+  #helpOverlay { padding: 12px; }
+  .help-body { padding: 4px 14px 16px; }
+}
+
+/* ---------------- mobile camera picker ----------------
+   On narrow screens the camera sidebar becomes a native <select>, so a phone
+   gets a compact dropdown instead of a long stacked list of buttons. Both
+   controls are in the DOM; this only chooses which one is visible, and each
+   page refills the select from the same camera list on every render, so it can
+   never drift from the current selection. The 900px point matches where the
+   Recordings and PTZ splits already stack. */
+.cam-select { display: none; }
+@media (max-width: 900px) {
+  .cam-select {
+    display: block;
+    /* the generic `select` rule already supplies the box; enlarge it a little
+       for a comfortable touch target on a phone */
+    padding: 12px 11px;
+    font-size: 15px;
+    margin: 0 0 14px;
+  }
+  aside.cams { display: none; }   /* the dropdown takes over */
+}
+
+/* ---------------- settings (camera setup page) ----------------
+   The panel that replaces Admin -> Plugins -> hfs-nvr. Every field is one row in a
+   single column -- label, then its control, then the next field directly beneath --
+   so the form reads top to bottom the same way on a phone and on a desktop, and
+   nothing re-flows as the window is resized. Every control is a real form element
+   (input/select/checkbox) so the whole panel is keyboard and screen-reader
+   reachable. It lives outside #content, so the 5s status repaint never rebuilds it
+   while someone is typing. */
+.settings-panel { margin: 0 0 18px; }
+/* A single column of full-width text inputs is hard to scan on a wide screen, so
+   the column is capped rather than stretched edge to edge. Every control still
+   shares that one width, which is what keeps the stack looking uniform. */
+.settings-panel #settingsForm { max-width: 900px; }
+/* push the "loaded HH:MM:SS" note to the far end of the panel's heading */
+.settings-panel h3 .settings-state {
+  margin-left: auto; font-size: 12px; font-weight: 600;
+  color: var(--muted); letter-spacing: 0;
+}
+.set-group { margin-top: 20px; }
+.set-group-h {
+  font-size: 11px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase;
+  color: var(--accent); margin-bottom: 10px;
+}
+/* One column: each label sits above its own control and the next control is
+   directly under the previous one. (Both the settings form and a camera card use
+   this grid, so the two stay laid out the same way.) */
+.set-grid {
+  display: grid; grid-template-columns: 1fr;
+  gap: 14px; align-items: start;
+}
+.set-field { min-width: 0; }
+.set-field.wide { grid-column: 1 / -1; }
+/* The generic admin-form rule below sets the label's own top margin; inside the
+   grid the gap already spaces the rows, so it would double up. */
+.set-field .fl { margin-top: 0; }
+.set-help { color: var(--muted); font-size: 11.5px; line-height: 1.55; margin: 5px 0 0; }
+/* number and password inputs are not covered by the generic form rule (it styles
+   only input[type=text], select and textarea), so they are matched explicitly --
+   otherwise they would render with the browser's own light control styling. */
+.set-field input[type="number"],
+.set-field input[type="password"],
+.cam-card input[type="number"],
+.cam-card input[type="password"] {
+  width: 100%; background: var(--bg2); color: var(--text);
+  border: 1px solid var(--line); border-radius: 8px;
+  padding: 9px 11px; font-size: 13px; font-family: inherit;
+}
+/* a switch that reads as a control, not as a stray checkbox */
+.set-check {
+  display: flex; align-items: center; gap: 9px;
+  padding: 9px 11px; border: 1px solid var(--line); border-radius: 9px;
+  background: var(--bg2); color: var(--text); font-size: 13px; cursor: pointer;
+}
+.set-check:hover { border-color: var(--accent2); }
+.set-check input { accent-color: var(--accent2); flex: 0 0 auto; margin: 0; }
+.set-check.sm { font-size: 12.5px; padding: 6px 9px; }
+/* A camera-row tick with its short description under it (see camFieldHtml): the
+   box keeps the switch look and the blurb sits directly beneath, indented to
+   line up with the box. */
+.cam-flag .set-help { margin: 4px 2px 0; }
+/* Field visibility toggled by another setting (see SET_SHOW_IF on the page). The
+   rule is stated explicitly for the same reason .btn[hidden] exists above: a
+   display set elsewhere would otherwise beat the attribute. */
+.set-field[hidden] { display: none; }
+
+/* the "Selected accounts" picker: chosen accounts as removable tags, everyone else
+   waiting in a dropdown. However many accounts a site has, the picker costs one row
+   -- the list of accounts is never laid out on the page. */
+.picker { display: flex; flex-direction: column; gap: 8px; }
+.picker-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 32px; }
+.picker-chip {
+  display: inline-flex; align-items: center;
+  padding: 4px 4px 4px 11px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--bg2);
+  color: var(--text); font-size: 12.5px; white-space: nowrap;
+}
+/* a grant for an account that no longer exists: kept, but visibly set apart */
+.picker-chip.gone { border-style: dashed; color: var(--muted); }
+.picker-x {
+  border: 0; background: transparent; color: var(--muted); cursor: pointer;
+  font-size: 14px; line-height: 1; padding: 2px 7px; border-radius: 999px;
+}
+.picker-x:hover { color: var(--bad); background: rgba(248, 113, 113, .12); }
+.picker-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* The dropdown takes the left, the filter sits to its right -- and the DOM is in
+   that same order, so tabbing moves left to right rather than jumping backwards. */
+.picker-add { display: flex; gap: 8px; flex-wrap: wrap; }
+/* a native <select> already renders long lists as its own scrolling popup, which is
+   what keeps this compact; the filter beside it is for finding one name in hundreds */
+.picker-add .picker-select { flex: 1 1 60%; min-width: 180px; }
+.picker-add .picker-filter { flex: 1 1 34%; min-width: 140px; }
+.settings-actions {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin-top: 20px; padding-top: 15px; border-top: 1px solid var(--line);
+}
+.settings-actions #settingsMsg.dirty { color: var(--warn); }
+.settings-actions #settingsMsg.error { color: var(--bad); }
+.settings-actions #settingsMsg.ok { color: var(--ok); }
+/* the camera editor: one card per camera row */
+.cam-list { display: flex; flex-direction: column; gap: 12px; }
+.cam-card {
+  border: 1px solid var(--line); border-left: 3px solid var(--accent2);
+  border-radius: 10px; background: var(--bg2); padding: 12px;
+}
+.cam-card-h { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 11px; }
+.cam-card-n {
+  font-weight: 700; font-size: 13px; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.cam-card-btns { margin-left: auto; display: flex; gap: 6px; }
+.cam-card-btns .btn { padding: 4px 10px; font-size: 12px; }
+.cam-card-btns .btn[disabled] { opacity: .4; cursor: not-allowed; }
+/* Each camera card folds: the heading is a disclosure button, so a long list of cameras
+   stays short and the rest of the settings stay reachable without scrolling past every
+   camera's fields. The up/down/remove buttons sit beside it in the heading, so a row is
+   reordered without ever being opened. */
+.cam-toggle {
+  display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0;
+  margin: 0; padding: 2px 6px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--text); font: inherit; text-align: left;
+  cursor: pointer;
+}
+.cam-toggle:hover { background: rgba(255, 255, 255, .05); }
+.cam-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cam-toggle .cam-card-n { flex: 1 1 auto; min-width: 0; }
+.cam-chev {
+  flex: 0 0 auto; font-size: 10px; line-height: 1; color: var(--accent2);
+  transition: transform .15s ease;
+}
+.cam-card.open .cam-chev { transform: rotate(90deg); }
+.cam-toggle-lbl {
+  flex: 0 0 auto; font-size: 11.5px; font-weight: 600; letter-spacing: .3px;
+  text-transform: uppercase; color: var(--muted);
+}
+/* folded, the heading is the whole card; open, the fields get their own top gap */
+.cam-card-h { margin-bottom: 0; }
+.cam-card-body { margin-top: 11px; }
+/* a camera's password field with its Show/Hide button beside it: the input keeps the
+   flexible width, the button keeps its own so the label never wraps */
+.pw-row { display: flex; align-items: center; gap: 8px; }
+.pw-row input { flex: 1 1 auto; min-width: 0; }
+.reveal-btn { flex: 0 0 auto; padding: 9px 12px; font-size: 12.5px; }
+/* a camera row just added from a scan result: briefly tinted and outlined, so the eye
+   can find it after the page has scrolled to it (see addCameraFromScan on the page) */
+@keyframes nvr-cam-flash {
+  0%, 100% { background: var(--bg2); }
+  45% { background: rgba(56, 189, 248, .18); }
+}
+.cam-card.flash { animation: nvr-cam-flash 1.8s ease; border-left-color: var(--ok); }
