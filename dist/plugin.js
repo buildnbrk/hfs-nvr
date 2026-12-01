@@ -39,7 +39,7 @@ const ffmpegProvider = require('./bin/ffmpeg/ffmpeg-provider.js')
 // ---------------------------------------------------------------------------
 // static metadata (HFS reads these for plugin discovery / admin panel)
 // ---------------------------------------------------------------------------
-exports.version = 2
+exports.version = 2.1
 exports.description = "IP-camera NVR: live camera wall, JPEG live view and continuous recording to disk (ffmpeg + node recorder), served from HFS"
 exports.apiRequired = 13.1
 
@@ -428,6 +428,71 @@ const SERVABLE_STATE_FILES = new Set([
 ])
 function configFilePath(storageDir) {
   return path.join(storageDir, 'config', CONFIG_NAME)
+}
+// The editable camera list lives here, NOT in HFS's config file. The name is
+// deliberately different from config/cameras.json, which the recorder daemon
+// rewrites continuously with per-camera status. 0600 because it carries camera
+// credentials; state/ serving is allow-listed, so this file is never published.
+const CAMERA_LIST_NAME = 'camera_list.json'
+function cameraListPath(storageDir) {
+  return path.join(storageDir || '', 'config', CAMERA_LIST_NAME)
+}
+let cameraListCache = null
+let cameraListStamp = ''
+function readCameraList(storageDir) {
+  const p = cameraListPath(storageDir)
+  let stamp
+  try {
+    const st = fs.statSync(p)
+    stamp = `${st.mtimeMs}:${st.size}`
+  } catch (e) {
+    if (cameraListStamp !== 'missing:' + p) {
+      cameraListCache = []
+      cameraListStamp = 'missing:' + p
+    }
+    return cameraListCache
+  }
+  if (cameraListCache && cameraListStamp === stamp + ':' + p) return cameraListCache
+  try {
+    const parsed = JSON.parse(fs.readFileSync(p, 'utf8'))
+    cameraListCache = Array.isArray(parsed) ? parsed : []
+  } catch (e) {
+    console.error('[hfs-nvr] cannot read ' + p + ': ' + ((e && e.message) || e))
+    // Keep the last good list rather than blanking the recorder config on a
+    // transient read/parse error.
+    if (!Array.isArray(cameraListCache)) cameraListCache = []
+  }
+  cameraListStamp = stamp + ':' + p
+  return cameraListCache
+}
+function writeCameraList(storageDir, rows) {
+  const p = cameraListPath(storageDir)
+  const list = Array.isArray(rows) ? rows : []
+  fs.mkdirSync(path.dirname(p), { recursive: true })
+  const tmp = p + '.' + process.pid + '.tmp'
+  fs.writeFileSync(tmp, JSON.stringify(list, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 })
+  fs.renameSync(tmp, p)
+  try { fs.chmodSync(p, 0o600) } catch (e) { /* Windows / no-op */ }
+  cameraListCache = list
+  try {
+    const st = fs.statSync(p)
+    cameraListStamp = `${st.mtimeMs}:${st.size}:${p}`
+  } catch (e) { cameraListStamp = 'written:' + p }
+  return list
+}
+// One-time migration from older versions that kept the camera list in HFS's config.
+function migrateCameraList(api) {
+  try {
+    const legacy = api.getConfig ? api.getConfig('cameras') : null
+    if (!Array.isArray(legacy) || !legacy.length) return
+    const p = cameraListPath(api.storageDir)
+    if (!fs.existsSync(p) || !readCameraList(api.storageDir).length)
+      writeCameraList(api.storageDir, legacy)
+    api.setConfig('cameras', null)
+    api.log('[hfs-nvr] camera list moved from the HFS config file to ' + p)
+  } catch (e) {
+    try { api.log('[hfs-nvr] camera list migration failed: ' + ((e && e.message) || e)) } catch (_) { /* ignore */ }
+  }
 }
 // One-time migration: older builds wrote nvr_config.json at the storage root.
 // Move it into config/ so an upgrade keeps working. Best effort -- the next
@@ -2800,8 +2865,8 @@ function cameraFieldSchema(fields) {
   })
 }
 
-// Current values, exactly as api.getConfig reports them, so an unset key comes
-// back as its schema default - which is what the form should show.
+// Current values for the form. Everything comes from api.getConfig except the
+// camera list, which lives in storage/config/camera_list.json (see readCameraList).
 function settingsValues() {
   const out = {}
   for (const k of settingsKeys()) out[k] = S.getConfig ? S.getConfig(k) : null
@@ -3576,11 +3641,35 @@ exports.init = api => {
     ? api.getAccount.bind(api) : null
   S.getUser = apiGetCurrentUsername
   S.belongs = apiCtxBelongsTo
-  // The settings endpoint reads and writes through HFS itself, so a value saved on
-  // the setup page is indistinguishable from one saved in the admin panel. Read
-  // defensively: an HFS that lacks one must not break plugin load.
-  S.getConfig = typeof api.getConfig === 'function' ? api.getConfig.bind(api) : null
-  S.setConfig = typeof api.setConfig === 'function' ? api.setConfig.bind(api) : null
+  // The settings endpoint mostly reads and writes through HFS itself, so a value
+  // saved on the setup page is indistinguishable from one saved in the admin panel.
+  // The camera list is the exception: it lives in storage/config/camera_list.json,
+  // not in HFS's config file, so it is read/written here instead and pushed through
+  // the same apply path a normal config change takes. Read defensively: an HFS that
+  // lacks one must not break plugin load.
+  const apiGetConfig = typeof api.getConfig === 'function' ? api.getConfig.bind(api) : null
+  const apiSetConfig = typeof api.setConfig === 'function' ? api.setConfig.bind(api) : null
+  S.getConfig = apiGetConfig
+    ? (key => {
+        if (key !== 'cameras') return apiGetConfig(key)
+        const stored = readCameraList(S.storageDir)
+        if (stored.length) return stored
+        // Storage not written yet (or not writable): keep using a legacy list that
+        // is still in HFS's config rather than silently showing no cameras.
+        const legacy = apiGetConfig('cameras')
+        return Array.isArray(legacy) ? legacy : stored
+      })
+    : null
+  S.setConfig = apiSetConfig
+    ? ((key, value) => {
+        if (key === 'cameras') {
+          writeCameraList(S.storageDir, value)
+          queueSettings(settingsValues())
+          return
+        }
+        apiSetConfig(key, value)
+      })
+    : null
   S.getAccount = apiGetAccount
   S.getUsernames = typeof api.getUsernames === 'function' ? api.getUsernames.bind(api) : null
   // Administrator detection. HFS keeps `admin` on the account and lets it be
@@ -3606,6 +3695,11 @@ exports.init = api => {
     }
     return false
   }
+  // Move a camera list that older versions kept in HFS's config file into the
+  // plugin's storage folder, and drop it from the config. Runs BEFORE the
+  // subscription, so the first settings snapshot already sees the stored list.
+  migrateCameraList(api)
+
   // Move the retired site-wide access gate into the three page audiences, once.
   // Runs BEFORE the subscription, so the first settings event already carries
   // the migrated values.
@@ -3623,6 +3717,11 @@ exports.init = api => {
   let applyingSettings = false
 
   async function applySettings(values) {
+    values = values || {}
+    // The camera list is not part of HFS's config any more: take it from the
+    // storage-backed getter, so a snapshot built from config defaults (cameras: [])
+    // cannot blank it out.
+    values.cameras = S.getConfig ? S.getConfig('cameras') : readCameraList(S.storageDir)
     S.enabled = values.recorderEnabled !== false
     S.base = normalizeBase(values.basePath)
     // keep the admin-panel "Open camera setup" link on the current web path
@@ -3676,7 +3775,7 @@ exports.init = api => {
     'audioMode', 'retention_days', 'clipMinutes',
     'recordEncode', 'recordCrf', 'recordPreset', 'recordFps',
     'storagePick', 'storageDir', 'recordingsDir',
-    'liveSnapFps', 'timezone', 'cameras',
+    'liveSnapFps', 'timezone',
   ], queueSettings)
 
   return {

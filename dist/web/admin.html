@@ -134,6 +134,11 @@
             buttons sit beside it and work whether the row is open or closed, so reordering never
             means opening a camera. Then use <b>Probe & test</b> to confirm the exact path, because
             a guessed path is the usual reason a camera still will not come up.</p>
+          <p><b>Export</b> downloads the current camera rows — including usernames and passwords — as a
+            JSON file; <b>Import</b> loads one back. Choose <b>Replace list</b> to swap the whole list, or
+            <b>Append</b> to add cameras whose stream URL is not already present. Import only fills the
+            form: press <b>Save</b> to apply it. Keep exported files private, because they contain the
+            camera logins.</p>
           <p class="help-aside">Only private addresses are accepted, a scan covers at most a /24, and
             only one scan runs at a time — so the HFS host cannot be turned into an internet
             scanner, and the cloud metadata address is out of reach.</p>
@@ -923,6 +928,8 @@
   // typed is kept here, because the input that held it is a fresh element after each redraw.
   let scanTargetValue = "";
   let scanSuggested = false;
+  // Import mode survives a form redraw (a save replaces the whole settings panel).
+  let camImportModeValue = "replace";
 
   function scanHtml() {
     return `<div class="scan-inline">
@@ -945,7 +952,20 @@
              for it lives with the camera list (see onSettingsClick). -->
         <button class="btn" id="camAddRow" type="button"
                 title="Add an empty camera row to fill in yourself">Manual</button>
+        <!-- Move the camera list between servers, or keep a backup. Export carries the
+             stored passwords, hence the warning below. -->
+        <select id="camImportMode" aria-label="How to import cameras"
+                title="Replace the current list, or append imported cameras to it">
+          <option value="replace">Replace list</option>
+          <option value="append">Append</option>
+        </select>
+        <button class="btn" id="camExport" type="button"
+                title="Download the current camera list as JSON (includes passwords)">Export</button>
+        <button class="btn" id="camImport" type="button"
+                title="Load cameras from an exported JSON file">Import</button>
+        <input type="file" id="camImportFile" accept=".json,application/json" hidden>
       </div>
+      <p class="ptz-note" style="margin:8px 0 0">Export includes camera usernames and passwords — keep the file private.</p>
       <div class="scan-progress" id="scanProgress" hidden>
         <div class="scan-bar"><span id="scanBar"></span></div>
         <p class="ptz-note" id="scanStatus"></p>
@@ -954,9 +974,142 @@
     </div>`;
   }
 
+  /* ---------- camera list export / import ---------- */
+  // The export is the same shape the setup page edits, so it can be re-imported
+  // here or on another server. Only keys the schema declares are written back, so
+  // a hand-edited file cannot smuggle a field into a camera row.
+  function cameraExportRows() {
+    return camRows.map((r) => {
+      const out = {};
+      for (const f of camFields) out[f.k] = r && r[f.k] !== undefined ? r[f.k] : "";
+      return out;
+    });
+  }
+
+  function exportCameras() {
+    try {
+      const payload = {
+        app: "hfs-nvr",
+        kind: "camera-list",
+        version: 1,
+        exported_at: new Date().toISOString(),
+        cameras: cameraExportRows(),
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2) + "\n"], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "hfs-nvr-cameras-"
+        + new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19) + ".json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast("Exported " + camRows.length + " camera(s). The file includes passwords — keep it private.");
+    } catch (e) {
+      toast("Export failed: " + e.message, "error");
+    }
+  }
+
+  function readTextFile(file) {
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result || ""));
+      fr.onerror = () => reject(fr.error || new Error("could not read the file"));
+      fr.readAsText(file);
+    });
+  }
+
+  function parseCameraExport(text) {
+    const data = JSON.parse(String(text || "").replace(/^\uFEFF/, ""));
+    if (Array.isArray(data)) return data;
+    if (data && Array.isArray(data.cameras)) return data.cameras;
+    if (data && data.values && Array.isArray(data.values.cameras)) return data.values.cameras;
+    throw new Error('expected a JSON array, or an object with a "cameras" array');
+  }
+
+  // Coerce each imported row to the schema, exactly as typing into the form would.
+  function normalizeImportedCameras(list) {
+    const rows = [];
+    for (const src of list) {
+      if (!src || typeof src !== "object" || Array.isArray(src)) continue;
+      const r = blankCamRow();
+      for (const f of camFields) {
+        if (!Object.prototype.hasOwnProperty.call(src, f.k)) continue;
+        const v = src[f.k];
+        if (f.type === "boolean") r[f.k] = v === true || v === "true" || v === 1 || v === "1";
+        else if (f.type === "number") {
+          const s = v == null ? "" : String(v).trim();
+          const n = Number(s);
+          r[f.k] = s !== "" && Number.isFinite(n) ? n : "";
+        } else r[f.k] = v == null ? "" : String(v);
+      }
+      rows.push(r);
+    }
+    return rows;
+  }
+
+  async function importCamerasFile(file) {
+    try {
+      if (!camFields.length) throw new Error("the camera form is not ready yet — reload the page");
+      if (file.size > 2 * 1024 * 1024) throw new Error("the file is larger than 2 MB");
+      const incoming = normalizeImportedCameras(parseCameraExport(await readTextFile(file)));
+      if (!incoming.length) throw new Error("the file contains no camera rows");
+
+      if (camImportModeValue === "append") {
+        const seen = new Set(camRows.map((r) => String(r.url || "").trim().toLowerCase()).filter(Boolean));
+        let added = 0, skipped = 0;
+        for (const r of incoming) {
+          const key = String(r.url || "").trim().toLowerCase();
+          if (key && seen.has(key)) { skipped++; continue; }
+          if (key) seen.add(key);
+          camRows.push(r);
+          added++;
+        }
+        if (added) {
+          renderCameras();
+          renderScan();
+          markDirty();
+        }
+        toast("Appended " + added + " camera(s)"
+          + (skipped ? ", skipped " + skipped + " duplicate stream URL(s)" : "")
+          + ". Press Save to apply.");
+      } else {
+        if (camRows.length && !confirm("Replace the current camera list with " + incoming.length
+          + " imported camera(s)? Unsaved edits in the form will be replaced. Click Save afterwards to apply."))
+          return;
+        camRows = incoming;
+        openCards = new Set();
+        renderCameras();
+        renderScan();
+        markDirty();
+        toast("Imported " + incoming.length + " camera(s). Press Save to apply.");
+      }
+    } catch (e) {
+      toast("Import failed: " + e.message, "error");
+    }
+  }
+
   function bindScan() {
     const go = $("#scanGo"), stop = $("#scanStop"), tgt = $("#scanTarget");
     if (!tgt) return;                        // the settings form is not up (yet)
+    // Export/import controls share this sub-panel, so they are re-bound with the
+    // scan after every settings redraw.
+    const expBtn = $("#camExport"), impBtn = $("#camImport");
+    const impFile = $("#camImportFile"), impMode = $("#camImportMode");
+    if (impMode) {
+      impMode.value = camImportModeValue;
+      impMode.addEventListener("change", () => { camImportModeValue = impMode.value; });
+    }
+    if (expBtn) expBtn.addEventListener("click", exportCameras);
+    if (impBtn && impFile) {
+      impBtn.addEventListener("click", () => impFile.click());
+      impFile.addEventListener("change", () => {
+        const f = impFile.files && impFile.files[0];
+        impFile.value = "";
+        if (f) importCamerasFile(f);
+      });
+    }
     if (scanTargetValue) tgt.value = scanTargetValue;
     if (go) go.addEventListener("click", runScan);
     if (stop) stop.addEventListener("click", () => { scanAbort = true; });
@@ -1603,10 +1756,16 @@
     // has to re-bind anything. applyConditions() runs on every edit because a switch
     // or a dropdown can reveal or hide another field.
     panel.addEventListener("input", (e) => {
-      onCamEdit(e); onPickerFilter(e); applyConditions(); markDirty();
+      onCamEdit(e); onPickerFilter(e); applyConditions();
+      const t = e.target;
+      if (!(t && t.id === "camImportFile")) markDirty();
     });
     panel.addEventListener("change", (e) => {
-      onCamEdit(e); onPickerChange(e); applyConditions(); markDirty();
+      onCamEdit(e); onPickerChange(e); applyConditions();
+      // The import controls are not settings: choosing a mode or a file must not
+      // claim the form has unsaved changes before the import actually changes it.
+      const t = e.target;
+      if (!(t && (t.id === "camImportMode" || t.id === "camImportFile"))) markDirty();
     });
     panel.addEventListener("click", onSettingsClick);
     const save = $("#settingsSave");
